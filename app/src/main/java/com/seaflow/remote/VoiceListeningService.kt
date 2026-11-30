@@ -24,7 +24,7 @@ class VoiceListeningService : Service(), RecognitionListener {
     private var listening = false
     private var restarting = false
     private var speaking = false
-    private var nickname = "Nexa"
+    private var nickname = "SeaFlow"
     private var speaker: TextToSpeech? = null
 
     override fun onCreate() {
