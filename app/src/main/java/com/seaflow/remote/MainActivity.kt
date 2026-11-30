@@ -181,7 +181,7 @@ private fun SeaflowScreen(context: Context) {
     }
     var stage by remember { mutableStateOf(if (hasSavedPairing) "connected" else "welcome") }
     var remoteClient by remember { mutableStateOf<TvRemoteClient?>(null) }
-    var tvNickname by remember { mutableStateOf(preferences.getString("tv_nickname", "Nexa") ?: "Nexa") }
+    var tvNickname by remember { mutableStateOf(preferences.getString("tv_nickname", "SeaFlow")?.let { if (it.equals("Nexa", true)) "SeaFlow" else it } ?: "SeaFlow") }
     var remoteStatus by remember { mutableStateOf("Not connected") }
     var scanning by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Ready to find your TV") }
