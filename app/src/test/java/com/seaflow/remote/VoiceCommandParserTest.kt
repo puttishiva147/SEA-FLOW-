@@ -7,20 +7,20 @@ import org.junit.Test
 class VoiceCommandParserTest {
     @Test
     fun acceptsNicknameWithNaturalWakePrefixes() {
-        assertEquals("open youtube", VoiceCommandParser.extractCommand("Hey Nexa, open YouTube", "Nexa"))
-        assertEquals("volume up", VoiceCommandParser.extractCommand("Okay Nexa volume up", "Nexa"))
-        assertEquals("go home", VoiceCommandParser.extractCommand("Nexa: go home", "Nexa"))
+        assertEquals("open youtube", VoiceCommandParser.extractCommand("Hey SeaFlow, open YouTube", "SeaFlow"))
+        assertEquals("volume up", VoiceCommandParser.extractCommand("Okay SeaFlow volume up", "SeaFlow"))
+        assertEquals("go home", VoiceCommandParser.extractCommand("SeaFlow: go home", "SeaFlow"))
     }
 
     @Test
     fun rejectsPhrasesWithoutACompleteLeadingNickname() {
-        assertNull(VoiceCommandParser.extractCommand("Open YouTube", "Nexa"))
-        assertNull(VoiceCommandParser.extractCommand("Nexabyte open YouTube", "Nexa"))
-        assertNull(VoiceCommandParser.extractCommand("Hello Nexa, open YouTube", "Nexa"))
+        assertNull(VoiceCommandParser.extractCommand("Open YouTube", "SeaFlow"))
+        assertNull(VoiceCommandParser.extractCommand("SeaFlowbyte open YouTube", "SeaFlow"))
+        assertNull(VoiceCommandParser.extractCommand("Hello SeaFlow, open YouTube", "SeaFlow"))
     }
 
     @Test
     fun rejectsBlankNickname() {
-        assertNull(VoiceCommandParser.extractCommand("Hey Nexa, open YouTube", " "))
+        assertNull(VoiceCommandParser.extractCommand("Hey SeaFlow, open YouTube", " "))
     }
 }
