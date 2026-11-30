@@ -4,8 +4,8 @@ import java.util.Locale
 
 /**
  * Extracts a command only when the configured assistant nickname is spoken
- * as a complete leading word. Supports natural prefixes such as "Hey Nexa"
- * and "Okay Nexa" without accidentally triggering on words like "Nexabyte".
+ * as a complete leading word. Supports natural prefixes such as "Hey SeaFlow"
+ * and "Okay Nexa" without accidentally triggering on words like "SeaFlowX".
  */
 internal object VoiceCommandParser {
     fun extractCommand(phrase: String, nickname: String): String? {
