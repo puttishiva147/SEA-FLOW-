@@ -20,7 +20,7 @@ import java.util.Base64
 
 class VoiceListeningService : Service(), RecognitionListener {
     private var recognizer: SpeechRecognizer? = null
-    private var remote: TvRemoteClient? = null
+    @Volatile private var remote: TvRemoteClient? = null
     private var listening = false
     private var restarting = false
     private var speaking = false
@@ -113,11 +113,11 @@ class VoiceListeningService : Service(), RecognitionListener {
 
     private fun executeCommand(phrase: String) {
         val spoken = phrase.trim()
-        if (!spoken.startsWith(nickname, ignoreCase = true)) {
+        val command = VoiceCommandParser.extractCommand(spoken, nickname)
+        if (command == null) {
             emit(ACTION_UNMAPPED, "Ignored without wake word '$nickname': $phrase")
             return
         }
-        val command = spoken.replace(Regex("(?i)^" + Regex.escape(nickname) + "[, ]*"), "").lowercase()
         emit(ACTION_UNDERSTOOD, command)
         val assistantReply = when {
             command == "hello" || command == "hi" || command == "hey" -> "Hello! I'm SEAFLOW. What can I do for you?"
