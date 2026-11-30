@@ -18,7 +18,7 @@ There is no single public Android API that lets an ordinary app control power, l
 - Client RSA identity generated and retained by Android Keystore.
 - Protobuf framing and pairing-code verification.
 - Paired remote-control channel and phone-side remote UI.
-- Foreground microphone listening service with wake-phrase-gated voice command routing.
+- Foreground microphone listening service with wake-phrase-gated voice command routing. The default wake name is now “SeaFlow” (so “Hey SeaFlow, open YouTube” is accepted).
 - Live voice/activity status in the app, plus ChatGPT/Gemini web-link shortcuts.
 - Protocol unit tests for framing and pairing validation.
 
@@ -32,6 +32,7 @@ GitHub Actions is configured to run protocol unit tests and assemble a debug APK
 - [ ] Verify CI build and unit-test results; publish the debug APK artifact.
 - [ ] Test pairing, reconnection, voice commands, and screen-saver behavior on a physical Android TV / Google TV.
 - [ ] Harden voice-service reconnection and TV connection lifecycle.
+- [ ] Add a separately installable Android TV companion app that receives phone-side assistant events and displays a listening-only circular overlay; the current repository has no TV-side app/module, so this visual is not yet implemented. The overlay must appear only while listening/processing a wake-triggered request and hide after the response/action completes.
 - [ ] Add separate adapters for other TV platforms.
 - [ ] Configure signing and produce a signed release APK after testing.
 
