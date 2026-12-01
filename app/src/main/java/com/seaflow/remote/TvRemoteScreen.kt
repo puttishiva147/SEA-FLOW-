@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import com.seaflow.remote.protocol.TvRemoteClient
 import java.net.URLEncoder
@@ -57,6 +58,8 @@ internal fun TvRemoteScreen(
     var commandStatus by remember { mutableStateOf("Ready") }
     var listening by remember { mutableStateOf(false) }
     var heardText by remember { mutableStateOf("Nothing heard yet") }
+    var mascotMood by remember { mutableStateOf(SeaflowMood.NEUTRAL) }
+    var moodCaption by remember { mutableStateOf("I'm ready when you are.") }
     var website by remember { mutableStateOf("") }
     var tvText by remember { mutableStateOf("") }
     val activityLog = remember { mutableStateListOf<String>() }
@@ -153,6 +156,12 @@ internal fun TvRemoteScreen(
                         log("ACTION  ·  $value")
                     }
                     VoiceListeningService.ACTION_UNMAPPED -> log("NOT MAPPED  ·  $value")
+                    VoiceListeningService.ACTION_MOOD -> {
+                        val parts = value.split("|", limit = 3)
+                        mascotMood = runCatching { SeaflowMood.valueOf(parts[0]) }.getOrDefault(SeaflowMood.NEUTRAL)
+                        moodCaption = parts.getOrNull(1) ?: "I'm listening."
+                        log("VOICE TONE  ·  ${mascotMood.name.lowercase()}")
+                    }
                 }
             }
         }
@@ -164,6 +173,7 @@ internal fun TvRemoteScreen(
             addAction(VoiceListeningService.ACTION_UNDERSTOOD)
             addAction(VoiceListeningService.ACTION_ACTION)
             addAction(VoiceListeningService.ACTION_UNMAPPED)
+            addAction(VoiceListeningService.ACTION_MOOD)
         }
         if (Build.VERSION.SDK_INT >= 33) {
             context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -199,6 +209,19 @@ internal fun TvRemoteScreen(
                     style = MaterialTheme.typography.titleMedium
                 )
                 Text(commandStatus, color = androidx.compose.ui.graphics.Color(0xFFB7D7D5), style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    SeaflowMascot(
+                        mood = mascotMood,
+                        listening = listening,
+                        speaking = commandStatus.contains("Opening", ignoreCase = true) || commandStatus.contains("Searching", ignoreCase = true),
+                        modifier = Modifier.size(112.dp)
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(mascotMood.name.lowercase().replaceFirstChar { it.uppercase() }, color = androidx.compose.ui.graphics.Color(0xFF8CECE1), style = MaterialTheme.typography.titleMedium)
+                        Text(moodCaption, color = androidx.compose.ui.graphics.Color(0xFFB7D7D5), style = MaterialTheme.typography.bodySmall)
+                        Text("Expression is estimated from speech energy, pace and words—not a certainty about emotion.", color = androidx.compose.ui.graphics.Color(0xFF91AAA9), style = MaterialTheme.typography.labelSmall)
+                    }
+                }
                 Text("VOICE CONTROL", color = androidx.compose.ui.graphics.Color(0xFF8CECE1), style = MaterialTheme.typography.labelMedium)
                 Text(if (listening) "Background listening is ON" else "Background listening is OFF")
                 Text("Heard: $heardText", style = MaterialTheme.typography.bodySmall)
