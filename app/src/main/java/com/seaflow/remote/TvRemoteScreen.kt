@@ -55,6 +55,9 @@ internal fun TvRemoteScreen(
         putExtra(VoiceListeningService.EXTRA_HOST, tvHost)
         putExtra(VoiceListeningService.EXTRA_CERT, tvCertificate)
         putExtra(VoiceListeningService.EXTRA_NICKNAME, nickname)
+        val voicePreferences = context.getSharedPreferences("seaflow_tv_pairing", Context.MODE_PRIVATE)
+        putExtra(VoiceListeningService.EXTRA_LANGUAGE, "en-IN")
+        putExtra(VoiceListeningService.EXTRA_PREFER_OFFLINE, voicePreferences.getBoolean("prefer_offline_recognition", false))
     }
     var commandStatus by remember { mutableStateOf("Ready") }
     var listening by remember { mutableStateOf(false) }
