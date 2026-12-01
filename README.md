@@ -20,6 +20,7 @@ There is no single public Android API that lets an ordinary app control power, l
 - Paired remote-control channel and phone-side remote UI.
 - Foreground microphone listening service with wake-phrase-gated voice command routing. The default wake name is now “SeaFlow” (so “Hey SeaFlow, open YouTube” is accepted).
 - Live voice/activity status in the app, plus ChatGPT/Gemini web-link shortcuts.
+- A translucent SEAFLOW assistant panel on the phone remote screen showing listening/standby state, recognized speech, and current status.
 - Phone-side TTS profile configured for Indian English with a lower pitch and measured speech rate; exact male timbre depends on the installed Android TTS engine and voice data.
 - Protocol unit tests for framing and pairing validation.
 
@@ -34,6 +35,8 @@ GitHub Actions is configured to run protocol unit tests and assemble a debug APK
 - [ ] Test pairing, reconnection, voice commands, and screen-saver behavior on a physical Android TV / Google TV.
 - [ ] Harden voice-service reconnection and TV connection lifecycle.
 - [ ] Add a separately installable Android TV companion app that receives phone-side assistant events and displays a listening-only circular overlay; the current repository has no TV-side app/module, so this visual is not yet implemented. The overlay must appear only while listening/processing a wake-triggered request and hide after the response/action completes.
+- [ ] Import the user's exact official logo (third supplied image) and two supplied mascot GIFs into Android resources; preserve the original artwork and use the listening/response GIF according to assistant state.
+- [ ] Build the same translucent glass conversation/activity panel on the TV companion, showing recognized speech, assistant replies, and live actions/resources beside the mascot.
 - [ ] Deliver the same SEAFLOW voice on TV. Preferred architecture: synthesize the assistant reply once on the phone and stream the generated audio to the paired TV companion, so both devices use the same voice rather than relying on potentially different TTS voices installed on each device.
 - [ ] Add separate adapters for other TV platforms.
 - [ ] Configure signing and produce a signed release APK after testing.
