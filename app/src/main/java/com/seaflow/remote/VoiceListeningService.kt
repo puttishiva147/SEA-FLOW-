@@ -25,6 +25,8 @@ class VoiceListeningService : Service(), RecognitionListener {
     private var restarting = false
     private var speaking = false
     private var nickname = "SeaFlow"
+    private var recognitionLanguage = "en-IN"
+    private var preferOfflineRecognition = false
     private var speaker: TextToSpeech? = null
     private var utteranceStartedAt = 0L
     private var rmsTotal = 0f
@@ -75,6 +77,8 @@ class VoiceListeningService : Service(), RecognitionListener {
         val host = intent?.getStringExtra(EXTRA_HOST)
         val cert = intent?.getStringExtra(EXTRA_CERT)
         nickname = intent?.getStringExtra(EXTRA_NICKNAME) ?: nickname
+        recognitionLanguage = intent?.getStringExtra(EXTRA_LANGUAGE) ?: recognitionLanguage
+        preferOfflineRecognition = intent?.getBooleanExtra(EXTRA_PREFER_OFFLINE, false) ?: false
         if (remote == null && !host.isNullOrBlank() && !cert.isNullOrBlank()) {
             Thread {
                 try {
@@ -104,6 +108,9 @@ class VoiceListeningService : Service(), RecognitionListener {
         if (listening || recognizer == null) return
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, recognitionLanguage)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, recognitionLanguage)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOfflineRecognition)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
@@ -281,6 +288,8 @@ class VoiceListeningService : Service(), RecognitionListener {
         const val EXTRA_HOST = "tv_host"
         const val EXTRA_CERT = "tv_certificate"
         const val EXTRA_NICKNAME = "tv_nickname"
+        const val EXTRA_LANGUAGE = "recognition_language"
+        const val EXTRA_PREFER_OFFLINE = "prefer_offline_recognition"
         private const val CHANNEL_ID = "seaflow_voice"
         private const val NOTIFICATION_ID = 4102
     }
