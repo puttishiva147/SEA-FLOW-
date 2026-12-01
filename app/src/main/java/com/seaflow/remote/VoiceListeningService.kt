@@ -32,7 +32,17 @@ class VoiceListeningService : Service(), RecognitionListener {
         createChannel()
         speaker = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                speaker?.language = Locale.getDefault()
+                // SEAFLOW's default voice identity: Indian English, lower pitch,
+                // and a measured speaking rate. The actual timbre depends on the
+                // TTS voice installed on the device.
+                val indianEnglish = Locale("en", "IN")
+                val languageResult = speaker?.setLanguage(indianEnglish)
+                if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
+                    languageResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    speaker?.language = Locale.ENGLISH
+                }
+                speaker?.setPitch(0.82f)
+                speaker?.setSpeechRate(0.94f)
                 speaker?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(id: String?) = Unit
                     override fun onDone(id: String?) { speaking = false; scheduleRestart() }
