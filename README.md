@@ -21,6 +21,8 @@ There is no single public Android API that lets an ordinary app control power, l
 - Foreground microphone listening service with wake-phrase-gated voice command routing. The default wake name is now “SeaFlow” (so “Hey SeaFlow, open YouTube” is accepted).
 - Live voice/activity status in the app, plus ChatGPT/Gemini web-link shortcuts.
 - A translucent SEAFLOW assistant panel on the phone remote screen showing listening/standby state, recognized speech, and current status.
+- A programmatically drawn, state-driven droplet mascot (not GIF playback), with animated idle/listening motion and facial expressions driven by a cautious voice-delivery estimate.
+- On-device heuristic voice-delivery analysis using SpeechRecognizer RMS callbacks, utterance duration, speech pace and text cues; assistant speech rate/pitch is softened for some estimated states.
 - Phone-side TTS profile configured for Indian English with a lower pitch and measured speech rate; exact male timbre depends on the installed Android TTS engine and voice data.
 - Protocol unit tests for framing and pairing validation.
 
@@ -35,8 +37,9 @@ GitHub Actions is configured to run protocol unit tests and assemble a debug APK
 - [ ] Test pairing, reconnection, voice commands, and screen-saver behavior on a physical Android TV / Google TV.
 - [ ] Harden voice-service reconnection and TV connection lifecycle.
 - [ ] Add a separately installable Android TV companion app that receives phone-side assistant events and displays a listening-only circular overlay; the current repository has no TV-side app/module, so this visual is not yet implemented. The overlay must appear only while listening/processing a wake-triggered request and hide after the response/action completes.
-- [ ] Import the user's exact official logo (third supplied image) and two supplied mascot GIFs into Android resources; preserve the original artwork and use the listening/response GIF according to assistant state.
+- [ ] Import the user's exact official logo (third supplied image) as the brand mark. The current Compose mascot is a programmatic first-pass illustration; it still needs visual refinement against the supplied artwork.
 - [ ] Build the same translucent glass conversation/activity panel on the TV companion, showing recognized speech, assistant replies, and live actions/resources beside the mascot.
+- [ ] Improve vocal prosody analysis with pitch tracking once the microphone pipeline can expose raw PCM safely; current SpeechRecognizer RMS/timing signals are limited and cannot reliably infer emotion.
 - [ ] Deliver the same SEAFLOW voice on TV. Preferred architecture: synthesize the assistant reply once on the phone and stream the generated audio to the paired TV companion, so both devices use the same voice rather than relying on potentially different TTS voices installed on each device.
 - [ ] Add separate adapters for other TV platforms.
 - [ ] Configure signing and produce a signed release APK after testing.
