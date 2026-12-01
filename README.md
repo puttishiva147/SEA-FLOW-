@@ -21,6 +21,8 @@ There is no single public Android API that lets an ordinary app control power, l
 - Foreground microphone listening service with wake-phrase-gated voice command routing. The default wake name is now “SeaFlow” (so “Hey SeaFlow, open YouTube” is accepted).
 - Live voice/activity status in the app, plus ChatGPT/Gemini web-link shortcuts.
 - A translucent SEAFLOW assistant panel on the phone remote screen showing listening/standby state, recognized speech, and current status.
+- Initial combined-app device-role onboarding for Phone mode and TV mode, with a per-device speech settings screen.
+- Configurable recognition language (`en-IN`) and an optional Android offline-recognition preference passed into the listening service.
 - A programmatically drawn, state-driven droplet mascot (not GIF playback), with animated idle/listening motion and facial expressions driven by a cautious voice-delivery estimate.
 - On-device heuristic voice-delivery analysis using SpeechRecognizer RMS callbacks, utterance duration, speech pace and text cues; assistant speech rate/pitch is softened for some estimated states.
 - Phone-side TTS profile configured for Indian English with a lower pitch and measured speech rate; exact male timbre depends on the installed Android TTS engine and voice data.
@@ -42,6 +44,10 @@ GitHub Actions is configured to run protocol unit tests and assemble a debug APK
 - [ ] Improve vocal prosody analysis with pitch tracking once the microphone pipeline can expose raw PCM safely; current SpeechRecognizer RMS/timing signals are limited and cannot reliably infer emotion.
 - [ ] Deliver the same SEAFLOW voice on TV. Preferred architecture: synthesize the assistant reply once on the phone and stream the generated audio to the paired TV companion, so both devices use the same voice rather than relying on potentially different TTS voices installed on each device.
 - [ ] Add separate adapters for other TV platforms.
+- [ ] Implement the actual TV companion host role: start a local authenticated pairing endpoint, display a QR payload plus short one-time code, and accept phone-side QR scan/code confirmation.
+- [ ] Implement the reverse audio path: capture the TV microphone with platform-supported acoustic echo cancellation, noise suppression and automatic gain control where available; stream encrypted audio/features to the phone with consent and clear mic indicators.
+- [ ] Implement a robust crowded-environment speech pipeline (voice activity detection, noise suppression, echo cancellation, adaptive gain and ASR evaluation). The current Android SpeechRecognizer provider may perform its own noise handling; the `en-IN` and offline-preference flags do not increase microphone hardware sensitivity or guarantee noisy-room accuracy.
+- [ ] Add camera-based QR scanning on the phone and QR generation on the TV after the authenticated local pairing protocol exists.
 - [ ] Configure signing and produce a signed release APK after testing.
 
 ## Security
