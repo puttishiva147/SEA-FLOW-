@@ -181,9 +181,25 @@ internal fun TvRemoteScreen(
             }
             OutlinedButton(onClick = onDisconnect) { Text("Disconnect") }
         }
-        Card {
-            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("VOICE CONTROL", style = MaterialTheme.typography.titleMedium)
+        Card(
+            colors = androidx.compose.material3.CardDefaults.cardColors(
+                containerColor = androidx.compose.ui.graphics.Color(0xCC103B43)
+            ),
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("SEAFLOW ASSISTANT", color = androidx.compose.ui.graphics.Color(0xFF8CECE1), style = MaterialTheme.typography.labelLarge)
+                    Text(if (listening) "● LISTENING" else "○ STANDBY", color = androidx.compose.ui.graphics.Color(0xFFB9F7EE), style = MaterialTheme.typography.labelSmall)
+                }
+                Text(
+                    if (listening) "I'm listening. How can I help?"
+                    else if (heardText != "Nothing heard yet") heardText
+                    else "Say “$nickname” followed by a command.",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(commandStatus, color = androidx.compose.ui.graphics.Color(0xFFB7D7D5), style = MaterialTheme.typography.bodySmall)
+                Text("VOICE CONTROL", color = androidx.compose.ui.graphics.Color(0xFF8CECE1), style = MaterialTheme.typography.labelMedium)
                 Text(if (listening) "Background listening is ON" else "Background listening is OFF")
                 Text("Heard: $heardText", style = MaterialTheme.typography.bodySmall)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
