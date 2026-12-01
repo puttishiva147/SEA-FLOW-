@@ -26,6 +26,11 @@ class VoiceListeningService : Service(), RecognitionListener {
     private var speaking = false
     private var nickname = "SeaFlow"
     private var speaker: TextToSpeech? = null
+    private var utteranceStartedAt = 0L
+    private var rmsTotal = 0f
+    private var rmsSamples = 0
+    private var peakRms = Float.NEGATIVE_INFINITY
+    private var currentMood = SeaflowMood.NEUTRAL
 
     override fun onCreate() {
         super.onCreate()
@@ -116,6 +121,11 @@ class VoiceListeningService : Service(), RecognitionListener {
         val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
         if (!phrase.isNullOrBlank()) {
             emit(ACTION_HEARD, phrase)
+            val duration = (android.os.SystemClock.elapsedRealtime() - utteranceStartedAt).coerceAtLeast(400L)
+            val meanRms = if (rmsSamples == 0) 4f else rmsTotal / rmsSamples
+            val reading = VoiceMoodAnalyzer.classify(phrase, duration, meanRms, peakRms.takeIf { it.isFinite() } ?: meanRms)
+            currentMood = reading.mood
+            emit(ACTION_MOOD, "${reading.mood.name}|${reading.label}|${reading.confidence}")
             executeCommand(phrase)
         }
         scheduleRestart()
@@ -192,6 +202,11 @@ class VoiceListeningService : Service(), RecognitionListener {
 
     private fun speak(message: String) {
         val engine = speaker ?: return
+        // Keep the same voice identity, with a slightly gentler delivery when
+        // the listener's vocal delivery sounds tense or quiet.
+        val gentle = currentMood == SeaflowMood.FRUSTRATED || currentMood == SeaflowMood.GENTLE
+        engine.setPitch(if (gentle) 0.78f else 0.82f)
+        engine.setSpeechRate(if (gentle) 0.88f else if (currentMood == SeaflowMood.ENERGETIC) 0.98f else 0.94f)
         speaking = true
         engine.speak(message, TextToSpeech.QUEUE_FLUSH, null, "seaflow-" + System.nanoTime())
     }
@@ -223,9 +238,21 @@ class VoiceListeningService : Service(), RecognitionListener {
             .createNotificationChannel(NotificationChannel(CHANNEL_ID, "SEAFLOW voice control", NotificationManager.IMPORTANCE_LOW))
     }
     override fun onReadyForSpeech(params: Bundle?) { emit(ACTION_STATE, "Listening") }
-    override fun onBeginningOfSpeech() { emit(ACTION_STATE, "Hearing speech") }
+    override fun onBeginningOfSpeech() {
+        utteranceStartedAt = android.os.SystemClock.elapsedRealtime()
+        rmsTotal = 0f
+        rmsSamples = 0
+        peakRms = Float.NEGATIVE_INFINITY
+        emit(ACTION_STATE, "Hearing speech")
+    }
     override fun onEndOfSpeech() { listening = false; emit(ACTION_STATE, "Processing speech") }
-    override fun onRmsChanged(rmsdB: Float) = Unit
+    override fun onRmsChanged(rmsdB: Float) {
+        if (rmsdB.isFinite()) {
+            rmsTotal += rmsdB
+            rmsSamples++
+            peakRms = maxOf(peakRms, rmsdB)
+        }
+    }
     override fun onBufferReceived(buffer: ByteArray?) = Unit
     override fun onEvent(eventType: Int, params: Bundle?) = Unit
     override fun onDestroy() {
@@ -249,6 +276,7 @@ class VoiceListeningService : Service(), RecognitionListener {
         const val ACTION_UNDERSTOOD = "com.seaflow.remote.VOICE_UNDERSTOOD"
         const val ACTION_ACTION = "com.seaflow.remote.VOICE_ACTION"
         const val ACTION_UNMAPPED = "com.seaflow.remote.VOICE_UNMAPPED"
+        const val ACTION_MOOD = "com.seaflow.remote.VOICE_MOOD"
         const val EXTRA_TEXT = "text"
         const val EXTRA_HOST = "tv_host"
         const val EXTRA_CERT = "tv_certificate"
