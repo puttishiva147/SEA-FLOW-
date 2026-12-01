@@ -22,6 +22,7 @@ There is no single public Android API that lets an ordinary app control power, l
 - Live voice/activity status in the app, plus ChatGPT/Gemini web-link shortcuts.
 - A translucent SEAFLOW assistant panel on the phone remote screen showing listening/standby state, recognized speech, and current status.
 - Initial combined-app device-role onboarding for Phone mode and TV mode, with a per-device speech settings screen.
+- Android TV / Google TV launcher compatibility declarations (`LEANBACK_LAUNCHER`) and optional touchscreen feature, allowing the same APK to be listed by compatible TV launchers. This is install/launcher compatibility only; it does not implement the TV receiver, QR host or overlay.
 - Configurable recognition language (`en-IN`) and an optional Android offline-recognition preference passed into the listening service.
 - A programmatically drawn, state-driven droplet mascot (not GIF playback), with animated idle/listening motion and facial expressions driven by a cautious voice-delivery estimate.
 - On-device heuristic voice-delivery analysis using SpeechRecognizer RMS callbacks, utterance duration, speech pace and text cues; assistant speech rate/pitch is softened for some estimated states.
