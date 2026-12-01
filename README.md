@@ -52,3 +52,10 @@ GitHub Actions is configured to run protocol unit tests and assemble a debug APK
 
 ## Security
 The client private key is generated and retained in Android Keystore. Never commit TV credentials, API keys, or private signing material. TV certificate trust during pairing is established by the on-screen code verification; production hardening must also pin the paired TV certificate for the remote-control channel.
+
+
+## Implementation update — PCM prosody foundation
+- Added `ProsodyAnalyzer`, a PCM16 mono frame feature extractor for RMS energy, zero-crossing rate, voiced/unvoiced detection and autocorrelation-based fundamental-frequency (pitch) estimation.
+- Added unit tests for a synthetic 180 Hz voiced signal and silence handling.
+- This is a signal-analysis component only. It is not yet wired to microphone PCM capture because Android `SpeechRecognizer` does not expose raw PCM frames to the app. A dedicated `AudioRecord` capture pipeline is still required before live pitch/prosody analysis can run.
+- No emotion model has been trained or validated. Do not label this feature as emotion recognition.
