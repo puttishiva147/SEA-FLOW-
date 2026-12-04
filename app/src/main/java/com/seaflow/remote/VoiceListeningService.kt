@@ -25,14 +25,31 @@ class VoiceListeningService : Service(), RecognitionListener {
     private var restarting = false
     private var speaking = false
     private var nickname = "SeaFlow"
+    private var recognitionLanguage = "en-IN"
+    private var preferOfflineRecognition = false
     private var speaker: TextToSpeech? = null
+    private var utteranceStartedAt = 0L
+    private var rmsTotal = 0f
+    private var rmsSamples = 0
+    private var peakRms = Float.NEGATIVE_INFINITY
+    private var currentMood = SeaflowMood.NEUTRAL
 
     override fun onCreate() {
         super.onCreate()
         createChannel()
         speaker = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                speaker?.language = Locale.getDefault()
+                // SEAFLOW's default voice identity: Indian English, lower pitch,
+                // and a measured speaking rate. The actual timbre depends on the
+                // TTS voice installed on the device.
+                val indianEnglish = Locale("en", "IN")
+                val languageResult = speaker?.setLanguage(indianEnglish)
+                if (languageResult == TextToSpeech.LANG_MISSING_DATA ||
+                    languageResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    speaker?.language = Locale.ENGLISH
+                }
+                speaker?.setPitch(0.82f)
+                speaker?.setSpeechRate(0.94f)
                 speaker?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(id: String?) = Unit
                     override fun onDone(id: String?) { speaking = false; scheduleRestart() }
@@ -60,6 +77,8 @@ class VoiceListeningService : Service(), RecognitionListener {
         val host = intent?.getStringExtra(EXTRA_HOST)
         val cert = intent?.getStringExtra(EXTRA_CERT)
         nickname = intent?.getStringExtra(EXTRA_NICKNAME) ?: nickname
+        recognitionLanguage = intent?.getStringExtra(EXTRA_LANGUAGE) ?: recognitionLanguage
+        preferOfflineRecognition = intent?.getBooleanExtra(EXTRA_PREFER_OFFLINE, false) ?: false
         if (remote == null && !host.isNullOrBlank() && !cert.isNullOrBlank()) {
             Thread {
                 try {
@@ -89,6 +108,9 @@ class VoiceListeningService : Service(), RecognitionListener {
         if (listening || recognizer == null) return
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, recognitionLanguage)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, recognitionLanguage)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOfflineRecognition)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
@@ -106,6 +128,11 @@ class VoiceListeningService : Service(), RecognitionListener {
         val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
         if (!phrase.isNullOrBlank()) {
             emit(ACTION_HEARD, phrase)
+            val duration = (android.os.SystemClock.elapsedRealtime() - utteranceStartedAt).coerceAtLeast(400L)
+            val meanRms = if (rmsSamples == 0) 4f else rmsTotal / rmsSamples
+            val reading = VoiceMoodAnalyzer.classify(phrase, duration, meanRms, peakRms.takeIf { it.isFinite() } ?: meanRms)
+            currentMood = reading.mood
+            emit(ACTION_MOOD, "${reading.mood.name}|${reading.label}|${reading.confidence}")
             executeCommand(phrase)
         }
         scheduleRestart()
@@ -182,6 +209,11 @@ class VoiceListeningService : Service(), RecognitionListener {
 
     private fun speak(message: String) {
         val engine = speaker ?: return
+        // Keep the same voice identity, with a slightly gentler delivery when
+        // the listener's vocal delivery sounds tense or quiet.
+        val gentle = currentMood == SeaflowMood.FRUSTRATED || currentMood == SeaflowMood.GENTLE
+        engine.setPitch(if (gentle) 0.78f else 0.82f)
+        engine.setSpeechRate(if (gentle) 0.88f else if (currentMood == SeaflowMood.ENERGETIC) 0.98f else 0.94f)
         speaking = true
         engine.speak(message, TextToSpeech.QUEUE_FLUSH, null, "seaflow-" + System.nanoTime())
     }
@@ -213,9 +245,21 @@ class VoiceListeningService : Service(), RecognitionListener {
             .createNotificationChannel(NotificationChannel(CHANNEL_ID, "SEAFLOW voice control", NotificationManager.IMPORTANCE_LOW))
     }
     override fun onReadyForSpeech(params: Bundle?) { emit(ACTION_STATE, "Listening") }
-    override fun onBeginningOfSpeech() { emit(ACTION_STATE, "Hearing speech") }
+    override fun onBeginningOfSpeech() {
+        utteranceStartedAt = android.os.SystemClock.elapsedRealtime()
+        rmsTotal = 0f
+        rmsSamples = 0
+        peakRms = Float.NEGATIVE_INFINITY
+        emit(ACTION_STATE, "Hearing speech")
+    }
     override fun onEndOfSpeech() { listening = false; emit(ACTION_STATE, "Processing speech") }
-    override fun onRmsChanged(rmsdB: Float) = Unit
+    override fun onRmsChanged(rmsdB: Float) {
+        if (rmsdB.isFinite()) {
+            rmsTotal += rmsdB
+            rmsSamples++
+            peakRms = maxOf(peakRms, rmsdB)
+        }
+    }
     override fun onBufferReceived(buffer: ByteArray?) = Unit
     override fun onEvent(eventType: Int, params: Bundle?) = Unit
     override fun onDestroy() {
@@ -239,10 +283,13 @@ class VoiceListeningService : Service(), RecognitionListener {
         const val ACTION_UNDERSTOOD = "com.seaflow.remote.VOICE_UNDERSTOOD"
         const val ACTION_ACTION = "com.seaflow.remote.VOICE_ACTION"
         const val ACTION_UNMAPPED = "com.seaflow.remote.VOICE_UNMAPPED"
+        const val ACTION_MOOD = "com.seaflow.remote.VOICE_MOOD"
         const val EXTRA_TEXT = "text"
         const val EXTRA_HOST = "tv_host"
         const val EXTRA_CERT = "tv_certificate"
         const val EXTRA_NICKNAME = "tv_nickname"
+        const val EXTRA_LANGUAGE = "recognition_language"
+        const val EXTRA_PREFER_OFFLINE = "prefer_offline_recognition"
         private const val CHANNEL_ID = "seaflow_voice"
         private const val NOTIFICATION_ID = 4102
     }

@@ -179,7 +179,9 @@ private fun SeaflowScreen(context: Context) {
         !preferences.getString("paired_tv_host", null).isNullOrBlank() &&
             !preferences.getString("paired_tv_certificate", null).isNullOrBlank()
     }
-    var stage by remember { mutableStateOf(if (hasSavedPairing) "connected" else "welcome") }
+    var selectedMode by remember { mutableStateOf(preferences.getString("device_mode", "phone") ?: "phone") }
+    var preferOffline by remember { mutableStateOf(preferences.getBoolean("prefer_offline_recognition", false)) }
+    var stage by remember { mutableStateOf(if (hasSavedPairing) "connected" else if (preferences.getString("device_mode", null) == null) "device_mode" else "welcome") }
     var remoteClient by remember { mutableStateOf<TvRemoteClient?>(null) }
     var tvNickname by remember { mutableStateOf(preferences.getString("tv_nickname", "SeaFlow")?.let { if (it.equals("Nexa", true)) "SeaFlow" else it } ?: "SeaFlow") }
     var remoteStatus by remember { mutableStateOf("Not connected") }
@@ -270,9 +272,76 @@ private fun SeaflowScreen(context: Context) {
                             Text("FLOW", color = cyan, style = MaterialTheme.typography.titleLarge)
                         }
                     }
-                    Text("PHONE  ↔  TV", color = muted, style = MaterialTheme.typography.labelMedium)
+                    TextButton(onClick = { stage = "settings" }) { Text("SETTINGS  ⚙", color = muted, style = MaterialTheme.typography.labelMedium) }
                 }
                 when (stage) {
+                    "settings" -> {
+                        Text("SEAFLOW settings", style = MaterialTheme.typography.headlineMedium)
+                        Text(selectedMode.uppercase() + " DEVICE PROFILE", color = cyan, style = MaterialTheme.typography.labelLarge)
+                        Card(colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = panel)) {
+                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("Speech recognition", style = MaterialTheme.typography.titleMedium)
+                                Text("Recognition language: English (India)", color = muted)
+                                Text("Crowded-room recognition depends on the speech service, microphone placement and noise processing. This preference only asks Android to prefer offline recognition when available; it does not increase microphone hardware sensitivity.", color = muted, style = MaterialTheme.typography.bodySmall)
+                                OutlinedButton(onClick = {
+                                    preferOffline = !preferOffline
+                                    preferences.edit().putBoolean("prefer_offline_recognition", preferOffline).apply()
+                                }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (preferOffline) "Offline preference: ON" else "Offline preference: OFF (online recognition allowed)")
+                                }
+                            }
+                        }
+                        Card(colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = panel)) {
+                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(if (selectedMode == "phone") "Phone microphone" else "TV microphone", style = MaterialTheme.typography.titleMedium)
+                                Text(if (selectedMode == "phone") "Keep the phone microphone unobstructed and speak toward the microphone. A future noise-reduction capture pipeline will be needed for robust far-field use in crowded places." else "TV-side microphone capture and secure audio streaming from the TV to the phone are not yet implemented. TV microphone permission and device-specific audio routing will be configured in the TV companion.", color = muted, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        OutlinedButton(onClick = { stage = if (selectedMode == "tv") "tv_mode" else "welcome" }, modifier = Modifier.fillMaxWidth()) { Text("Back") }
+                    }
+                    "device_mode" -> {
+                        Spacer(Modifier.weight(0.25f))
+                        Text("Where will you use SEAFLOW?", style = MaterialTheme.typography.headlineLarge)
+                        Text("Install the same SEAFLOW app on a supported phone and Android TV. Choose the role for this device.", color = muted, style = MaterialTheme.typography.bodyLarge)
+                        Card(colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = panel)) {
+                            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("PHONE MODE", color = cyan, style = MaterialTheme.typography.labelLarge)
+                                Text("Use this phone as the assistant, microphone and controller.")
+                                Button(onClick = {
+                                    selectedMode = "phone"
+                                    preferences.edit().putString("device_mode", "phone").apply()
+                                    stage = "welcome"
+                                }, modifier = Modifier.fillMaxWidth()) { Text("Use this device as Phone") }
+                            }
+                        }
+                        Card(colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = panel)) {
+                            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("TV MODE", color = cyan, style = MaterialTheme.typography.labelLarge)
+                                Text("Use this device as the TV-side assistant display and microphone.")
+                                Button(onClick = {
+                                    selectedMode = "tv"
+                                    preferences.edit().putString("device_mode", "tv").apply()
+                                    stage = "tv_mode"
+                                }, modifier = Modifier.fillMaxWidth()) { Text("Use this device as TV") }
+                            }
+                        }
+                        Spacer(Modifier.weight(0.7f))
+                    }
+                    "tv_mode" -> {
+                        Text("SEAFLOW TV mode", style = MaterialTheme.typography.headlineMedium)
+                        Text("TV-side setup", color = cyan, style = MaterialTheme.typography.labelLarge)
+                        Text("The combined-app TV companion host, TV microphone streaming, QR pairing server and listening overlay are not implemented yet. This screen is the role-selection foundation, not a working TV receiver.", color = muted)
+                        Card(colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = panel)) {
+                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("What TV mode will provide", style = MaterialTheme.typography.titleMedium)
+                                Text("• Display a pairing QR code and one-time code")
+                                Text("• Receive the phone's secure pairing request")
+                                Text("• Provide a TV microphone channel")
+                                Text("• Show the mascot and glass assistant panel")
+                            }
+                        }
+                        OutlinedButton(onClick = { stage = "device_mode" }, modifier = Modifier.fillMaxWidth()) { Text("Choose another device role") }
+                    }
                     "welcome" -> {
                         Spacer(Modifier.weight(0.3f))
                         Text("Your TV.\nOne simple remote.", style = MaterialTheme.typography.headlineLarge)

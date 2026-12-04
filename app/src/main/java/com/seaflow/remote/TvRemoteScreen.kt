@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -53,10 +54,15 @@ internal fun TvRemoteScreen(
         putExtra(VoiceListeningService.EXTRA_HOST, tvHost)
         putExtra(VoiceListeningService.EXTRA_CERT, tvCertificate)
         putExtra(VoiceListeningService.EXTRA_NICKNAME, nickname)
+        val voicePreferences = context.getSharedPreferences("seaflow_tv_pairing", Context.MODE_PRIVATE)
+        putExtra(VoiceListeningService.EXTRA_LANGUAGE, "en-IN")
+        putExtra(VoiceListeningService.EXTRA_PREFER_OFFLINE, voicePreferences.getBoolean("prefer_offline_recognition", false))
     }
     var commandStatus by remember { mutableStateOf("Ready") }
     var listening by remember { mutableStateOf(false) }
     var heardText by remember { mutableStateOf("Nothing heard yet") }
+    var mascotMood by remember { mutableStateOf(SeaflowMood.NEUTRAL) }
+    var moodCaption by remember { mutableStateOf("I'm ready when you are.") }
     var website by remember { mutableStateOf("") }
     var tvText by remember { mutableStateOf("") }
     val activityLog = remember { mutableStateListOf<String>() }
@@ -153,6 +159,12 @@ internal fun TvRemoteScreen(
                         log("ACTION  ·  $value")
                     }
                     VoiceListeningService.ACTION_UNMAPPED -> log("NOT MAPPED  ·  $value")
+                    VoiceListeningService.ACTION_MOOD -> {
+                        val parts = value.split("|", limit = 3)
+                        mascotMood = runCatching { SeaflowMood.valueOf(parts[0]) }.getOrDefault(SeaflowMood.NEUTRAL)
+                        moodCaption = parts.getOrNull(1) ?: "I'm listening."
+                        log("VOICE TONE  ·  ${mascotMood.name.lowercase()}")
+                    }
                 }
             }
         }
@@ -164,6 +176,7 @@ internal fun TvRemoteScreen(
             addAction(VoiceListeningService.ACTION_UNDERSTOOD)
             addAction(VoiceListeningService.ACTION_ACTION)
             addAction(VoiceListeningService.ACTION_UNMAPPED)
+            addAction(VoiceListeningService.ACTION_MOOD)
         }
         if (Build.VERSION.SDK_INT >= 33) {
             context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -181,9 +194,38 @@ internal fun TvRemoteScreen(
             }
             OutlinedButton(onClick = onDisconnect) { Text("Disconnect") }
         }
-        Card {
-            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("VOICE CONTROL", style = MaterialTheme.typography.titleMedium)
+        Card(
+            colors = androidx.compose.material3.CardDefaults.cardColors(
+                containerColor = androidx.compose.ui.graphics.Color(0xCC103B43)
+            ),
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("SEAFLOW ASSISTANT", color = androidx.compose.ui.graphics.Color(0xFF8CECE1), style = MaterialTheme.typography.labelLarge)
+                    Text(if (listening) "● LISTENING" else "○ STANDBY", color = androidx.compose.ui.graphics.Color(0xFFB9F7EE), style = MaterialTheme.typography.labelSmall)
+                }
+                Text(
+                    if (listening) "I'm listening. How can I help?"
+                    else if (heardText != "Nothing heard yet") heardText
+                    else "Say “$nickname” followed by a command.",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(commandStatus, color = androidx.compose.ui.graphics.Color(0xFFB7D7D5), style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    SeaflowMascot(
+                        mood = mascotMood,
+                        listening = listening,
+                        speaking = commandStatus.contains("Opening", ignoreCase = true) || commandStatus.contains("Searching", ignoreCase = true),
+                        modifier = Modifier.size(112.dp)
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(mascotMood.name.lowercase().replaceFirstChar { it.uppercase() }, color = androidx.compose.ui.graphics.Color(0xFF8CECE1), style = MaterialTheme.typography.titleMedium)
+                        Text(moodCaption, color = androidx.compose.ui.graphics.Color(0xFFB7D7D5), style = MaterialTheme.typography.bodySmall)
+                        Text("Expression is estimated from speech energy, pace and words—not a certainty about emotion.", color = androidx.compose.ui.graphics.Color(0xFF91AAA9), style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                Text("VOICE CONTROL", color = androidx.compose.ui.graphics.Color(0xFF8CECE1), style = MaterialTheme.typography.labelMedium)
                 Text(if (listening) "Background listening is ON" else "Background listening is OFF")
                 Text("Heard: $heardText", style = MaterialTheme.typography.bodySmall)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
