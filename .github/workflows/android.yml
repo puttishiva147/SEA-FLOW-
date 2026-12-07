@@ -1,5 +1,8 @@
 name: Android CI
 
+permissions:
+  contents: write
+
 on:
   push:
     branches: [main]
@@ -32,20 +35,6 @@ jobs:
           name: seaflow-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-      - name: Publish standalone APK for AppKart
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: appkart-latest
-          name: SEA FLOW — Latest APK
-          body: |
-            Latest debug APK built from the repository source.
-            This is a debug-signed build, not a production-signed release.
-          prerelease: true
-          draft: false
-          make_latest: false
-          overwrite_files: true
-          files: |
-            app/build/outputs/apk/debug/app-debug.apk
       - name: Publish standalone APK for AppKart
         uses: softprops/action-gh-release@v2
         with:
