@@ -38,3 +38,9 @@ GitHub Actions is configured to run protocol unit tests and assemble a debug APK
 
 ## Security
 The client private key is generated and retained in Android Keystore. Never commit TV credentials, API keys, or private signing material. TV certificate trust during pairing is established by the on-screen code verification; production hardening must also pin the paired TV certificate for the remote-control channel.
+
+## Creator & Founder
+
+**Putti Shiva Mallaya — Founder of EZflexz.**
+
+EZflexz is the founder's public-facing technology and creative brand. EZflexz Studios represents its creative and production work. SHIVA TECHNOLOGIES GROUP (STG) is the broader corporate identity and organizational umbrella. This project remains documented according to its own product identity and scope.
