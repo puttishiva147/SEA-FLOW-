@@ -56,3 +56,7 @@ EZflexz is the founder's public-facing technology and creative brand. EZflexz St
   <p><strong>Developed &amp; Maintained by Shiva Technologies Group (STG)</strong></p>
   <p>This project is part of the STG product portfolio. Its product identity, technical scope, licence, and third-party attributions remain as documented above.</p>
 </div>
+
+
+## Repository standards
+[Contributing guidelines](CONTRIBUTING.md) · [Security policy](SECURITY.md)
