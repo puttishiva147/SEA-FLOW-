@@ -10,6 +10,8 @@
     <application
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:label="SEAFLOW"
+        android:icon="@drawable/ic_seaflow_logo"
+        android:roundIcon="@drawable/ic_seaflow_logo"
         android:usesCleartextTraffic="false">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>

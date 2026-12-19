@@ -42,11 +42,16 @@ internal class TvRemoteClient(
         }
         val ssl = SSLContext.getInstance("TLS").apply { init(keyManagers, arrayOf(trust), null) }
         socket = ssl.socketFactory.createSocket() as SSLSocket
-        socket.connect(InetSocketAddress(host, REMOTE_PORT), 8_000)
-        socket.soTimeout = 15_000
-        socket.enabledProtocols = socket.supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }.toTypedArray()
-        socket.startHandshake()
-        configure()
+        try {
+            socket.connect(InetSocketAddress(host, REMOTE_PORT), 8_000)
+            socket.soTimeout = 15_000
+            socket.enabledProtocols = socket.supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }.toTypedArray()
+            socket.startHandshake()
+            configure()
+        } catch (error: Exception) {
+            try { socket.close() } catch (_: Exception) { }
+            throw error
+        }
         connected.set(true)
         socket.soTimeout = 0
         Thread({ readLoop() }, "seaflow-tv-reader").apply { isDaemon = true; start() }
@@ -55,7 +60,10 @@ internal class TvRemoteClient(
     private fun configure() {
         val first = ProtoWire.fields(ProtoWire.readDelimited(socket.inputStream))
         val config = first.firstOrNull { it.number == 1 }?.data
-            ?: throw IllegalStateException("TV did not send its remote configuration.")
+            ?: throw IllegalStateException(
+                "TV did not send its remote configuration. Received protocol fields: " +
+                    first.joinToString { it.number.toString() } + "."
+            )
         val configFields = ProtoWire.fields(config)
         supportedFeatures = configFields.firstOrNull { it.number == 1 }?.integer ?: 0L
         val deviceInfo = ProtoWire.string(4, "1") +
@@ -64,10 +72,30 @@ internal class TvRemoteClient(
             ProtoWire.string(6, "1.0.0")
         write(ProtoWire.uint(1, supportedFeatures) + ProtoWire.message(2, deviceInfo))
 
-        val activeFrame = ProtoWire.fields(ProtoWire.readDelimited(socket.inputStream))
-        if (activeFrame.none { it.number == 2 }) {
-            throw IllegalStateException("TV did not activate the remote session.")
+        // Some TV builds emit a keep-alive immediately after configuration.
+        // Answer it and continue waiting for the actual activation message.
+        val deadline = System.nanoTime() + CONFIGURE_TIMEOUT_NS
+        var activated = false
+        while (!activated && System.nanoTime() < deadline) {
+            val frame = ProtoWire.fields(ProtoWire.readDelimited(socket.inputStream))
+            val ping = frame.firstOrNull { it.number == 8 }?.data
+            if (ping != null) {
+                val value = ProtoWire.fields(ping).firstOrNull { it.number == 1 }?.integer ?: 0L
+                write(ProtoWire.message(9, ProtoWire.uint(1, value)))
+                continue
+            }
+            if (frame.any { it.number == 2 }) {
+                activated = true
+                continue
+            }
+            val status = frame.firstOrNull { it.number == 2 }?.integer
+            throw IllegalStateException(
+                "TV did not activate the remote session. Received protocol fields: " +
+                    frame.joinToString { it.number.toString() } +
+                    (status?.let { "; status=$it" } ?: "") + ". Check that Android TV Remote service is enabled on the TV."
+            )
         }
+        check(activated) { "Timed out waiting for the TV to activate the remote session." }
         write(ProtoWire.message(2, ProtoWire.uint(1, supportedFeatures)))
         onStatus("Remote channel ready. TV capabilities: " + featureSummary(supportedFeatures))
     }
@@ -154,5 +182,6 @@ internal class TvRemoteClient(
 
     companion object {
         private const val REMOTE_PORT = 6466
+        private const val CONFIGURE_TIMEOUT_NS = 15_000_000_000L
     }
 }

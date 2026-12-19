@@ -13,6 +13,12 @@ class VoiceCommandParserTest {
     }
 
     @Test
+    fun acceptsWakeWordWithoutCommandAsAnAssistantPrompt() {
+        assertEquals("", VoiceCommandParser.extractCommand("Hey SeaFlow", "SeaFlow"))
+        assertEquals("", VoiceCommandParser.extractCommand("SeaFlow,", "SeaFlow"))
+    }
+
+    @Test
     fun rejectsPhrasesWithoutACompleteLeadingNickname() {
         assertNull(VoiceCommandParser.extractCommand("Open YouTube", "SeaFlow"))
         assertNull(VoiceCommandParser.extractCommand("SeaFlowbyte open YouTube", "SeaFlow"))
