@@ -415,7 +415,7 @@ private fun SeaflowScreen(context: Context) {
                             preferences.edit().clear().apply()
                             pairedName = null
                             pairedHost = null
-                            tvNickname = "Nexa"
+                            tvNickname = "SeaFlow"
                             stage = "welcome"
                             remoteStatus = "Saved TV removed from this phone."
                         }) { Text("Forget this TV") }
