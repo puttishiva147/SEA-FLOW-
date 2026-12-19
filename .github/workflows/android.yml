@@ -25,27 +25,36 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Run protocol unit tests
+      - name: Run unit tests
         run: gradle testDebugUnitTest
-      - name: Assemble debug APK
-        run: gradle assembleDebug
-      - name: Upload debug APK
+      - name: Build Phone and TV APKs
+        run: gradle :app:assembleDebug :tvapp:assembleDebug
+      - name: Upload Phone APK
         uses: actions/upload-artifact@v4
         with:
-          name: seaflow-debug-apk
+          name: seaflow-phone-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-      - name: Publish standalone APK for AppKart
+      - name: Upload TV APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: seaflow-android-tv-apk
+          path: tvapp/build/outputs/apk/debug/tvapp-debug.apk
+          if-no-files-found: error
+      - name: Publish both APKs for AppKart
+        if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: appkart-latest
-          name: SEA FLOW — Latest APK
+          name: SEA FLOW — Phone + Android TV
           body: |
-            Latest debug APK built from the repository source.
-            This is a debug-signed build, not a production-signed release.
+            Separate debug APKs for SEA FLOW Phone and SEA FLOW Android TV.
+            Both are debug-signed builds, not production-signed releases.
+            TV pairing and microphone relay are not enabled until their authenticated transport is implemented and device-tested.
           prerelease: true
           draft: false
           make_latest: false
           overwrite_files: true
           files: |
             app/build/outputs/apk/debug/app-debug.apk
+            tvapp/build/outputs/apk/debug/tvapp-debug.apk
