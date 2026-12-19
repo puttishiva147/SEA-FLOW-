@@ -32,13 +32,23 @@ class VoiceListeningService : Service(), RecognitionListener {
         createChannel()
         speaker = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                speaker?.language = Locale.getDefault()
-                speaker?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(id: String?) = Unit
-                    override fun onDone(id: String?) { speaking = false; scheduleRestart() }
-                    @Deprecated("Deprecated in Android API")
-                    override fun onError(id: String?) { speaking = false; scheduleRestart() }
-                })
+                speaker?.let { engine ->
+                    val preferredLocale = Locale("en", "IN")
+                    val languageStatus = engine.setLanguage(preferredLocale)
+                    if (languageStatus == TextToSpeech.LANG_MISSING_DATA ||
+                        languageStatus == TextToSpeech.LANG_NOT_SUPPORTED
+                    ) {
+                        engine.language = Locale.getDefault()
+                    }
+                    engine.setPitch(0.88f)
+                    engine.setSpeechRate(0.92f)
+                    engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(id: String?) = Unit
+                        override fun onDone(id: String?) { speaking = false; scheduleRestart() }
+                        @Deprecated("Deprecated in Android API")
+                        override fun onError(id: String?) { speaking = false; scheduleRestart() }
+                    })
+                }
             }
         }
         val notification = if (Build.VERSION.SDK_INT >= 26) {
@@ -89,6 +99,7 @@ class VoiceListeningService : Service(), RecognitionListener {
         if (listening || recognizer == null) return
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
@@ -116,6 +127,12 @@ class VoiceListeningService : Service(), RecognitionListener {
         val command = VoiceCommandParser.extractCommand(spoken, nickname)
         if (command == null) {
             emit(ACTION_UNMAPPED, "Ignored without wake word '$nickname': $phrase")
+            return
+        }
+        if (command.isBlank()) {
+            val reply = "Yes? What would you like me to do?"
+            emit(ACTION_ACTION, reply)
+            speak(reply)
             return
         }
         emit(ACTION_UNDERSTOOD, command)
