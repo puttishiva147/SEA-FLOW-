@@ -45,7 +45,11 @@ internal class TvRemoteClient(
         try {
             socket.connect(InetSocketAddress(host, REMOTE_PORT), 8_000)
             socket.soTimeout = 15_000
-            socket.enabledProtocols = socket.supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }.toTypedArray()
+            // Keep the pairing and remote channels on the same interoperable TLS version.
+            check("TLSv1.2" in socket.supportedProtocols) {
+                "This phone does not support TLS 1.2, which this TV remote service requires."
+            }
+            socket.enabledProtocols = arrayOf("TLSv1.2")
             socket.startHandshake()
             configure()
         } catch (error: Exception) {
