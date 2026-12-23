@@ -1,0 +1,57 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <!-- Deep ocean navy TV banner preserving the official SEA FLOW logo mark -->
+    <path
+        android:fillColor="#061120"
+        android:pathData="M0,0h320v180h-320z" />
+    <path
+        android:fillColor="#0D2542"
+        android:pathData="M0,120 Q80,96 160,120 Q240,144 320,120 L320,180 L0,180 Z" />
+    <path
+        android:fillColor="#0F3054"
+        android:pathData="M0,142 Q90,124 180,144 Q255,160 320,138 L320,180 L0,180 Z" />
+
+    <!-- Official SEA FLOW icon centered-left -->
+    <group
+        android:translateX="42"
+        android:translateY="30"
+        android:scaleX="0.92"
+        android:scaleY="0.92">
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#25C7E8"
+            android:strokeWidth="5"
+            android:strokeLineCap="round"
+            android:pathData="M42,24 Q64,4 86,24 M50,34 Q64,22 78,34 M58,44 Q64,38 70,44" />
+        <path
+            android:fillColor="#00000000"
+            android:strokeColor="#F3F7FC"
+            android:strokeWidth="5"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M24,48 L104,48 Q110,48 110,54 L110,88 Q110,94 104,94 L24,94 Q18,94 18,88 L18,54 Q18,48 24,48 Z" />
+        <path
+            android:fillColor="#25C7E8"
+            android:pathData="M55,59 L55,83 L77,71 Z" />
+        <path
+            android:fillColor="#25C7E8"
+            android:pathData="M10,103 Q28,92 46,103 Q64,114 82,103 Q100,92 118,103 L118,110 Q100,99 82,110 Q64,121 46,110 Q28,99 10,110 Z" />
+        <path
+            android:fillColor="#4D86FF"
+            android:pathData="M18,115 Q34,106 50,115 Q66,124 82,115 Q98,106 114,115 L114,120 Q98,111 82,120 Q66,129 50,120 Q34,111 18,120 Z" />
+    </group>
+
+    <!-- Stylized minimalist wave accents -->
+    <path
+        android:fillColor="#25C7E8"
+        android:pathData="M174,88 L280,88 L280,91 L174,91 Z" />
+    <path
+        android:fillColor="#39DCCB"
+        android:pathData="M174,102 L242,102 L242,105 L174,105 Z" />
+    <path
+        android:fillColor="#4D86FF"
+        android:pathData="M174,116 L262,116 L262,119 L174,119 Z" />
+</vector>

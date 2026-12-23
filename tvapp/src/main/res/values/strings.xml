@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">SEA FLOW TV</string>
+    <string name="accessibility_description">Optional helper allowing your paired SEA FLOW Phone to perform Back, Home, Select, and text entry on this TV when requested.</string>
+</resources>
