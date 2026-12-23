@@ -70,6 +70,28 @@ jobs:
           path: artifacts/seaflow-tv-*.apk
           if-no-files-found: error
 
+      - name: Publish preview APKs (PR #5 / ecosystem branch)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feature/seaflow-ecosystem'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: seaflow-v0.4.0-preview
+          name: SEA FLOW v0.4.0 Preview — Mobile & Android TV APKs
+          body: |
+            Direct APK downloads built from `feature/seaflow-ecosystem` (PR #5).
+
+            - **`seaflow-mobile-debug.apk`** — Installable SEA FLOW Mobile (`com.seaflow.remote`)
+            - **`seaflow-tv-debug.apk`** — Installable SEA FLOW TV (`com.seaflow.tv`)
+            - **`seaflow-mobile-release-unsigned.apk`** — Unsigned release APK (requires keystore signing before install)
+            - **`seaflow-tv-release-unsigned.apk`** — Unsigned release APK (requires keystore signing before install)
+
+            All unit tests passed in CI. Physical phone-to-TV verification is still pending.
+          prerelease: true
+          draft: false
+          make_latest: false
+          overwrite_files: true
+          files: |
+            artifacts/*.apk
+
       - name: Publish standalone APKs for AppKart
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
