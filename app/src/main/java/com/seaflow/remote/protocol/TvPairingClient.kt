@@ -40,8 +40,13 @@ internal class TvPairingClient(private val context: Context) {
         try {
             socket.connect(InetSocketAddress(host, PAIRING_PORT), CONNECT_TIMEOUT_MS)
             socket.soTimeout = RESPONSE_TIMEOUT_MS
-            val supported = socket.supportedProtocols.toSet()
-            socket.enabledProtocols = listOf("TLSv1.3", "TLSv1.2").filter { it in supported }.toTypedArray()
+            // Android TV Remote v2 pairing endpoints commonly negotiate TLS 1.2.
+            // Pin the interoperable protocol: some legacy TV pairing services fail
+            // during TLS 1.3 RSA signature negotiation on newer Conscrypt builds.
+            check("TLSv1.2" in socket.supportedProtocols) {
+                "This phone does not support TLS 1.2, which this TV pairing service requires."
+            }
+            socket.enabledProtocols = arrayOf("TLSv1.2")
             socket.startHandshake()
             val serverCert = peerCertificate.get()
                 ?: throw IllegalStateException("TV did not present its pairing certificate.")
