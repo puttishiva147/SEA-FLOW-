@@ -6,153 +6,194 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
-import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.seaflow.remote.protocol.CompanionClient
 import com.seaflow.remote.protocol.TvRemoteClient
-import java.net.URLEncoder
+import com.seaflow.shared.protocol.MediaAction
+import com.seaflow.shared.protocol.MicSource
+import com.seaflow.shared.protocol.VolumeAction
+import com.seaflow.shared.ui.GlassAssistantPanel
+import com.seaflow.shared.ui.SeaflowColors
+import com.seaflow.shared.ui.StgFooter
+import com.seaflow.shared.voice.VoiceCommandParser
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-@Suppress("DEPRECATION")
 internal fun TvRemoteScreen(
     nickname: String,
-    client: TvRemoteClient,
-    status: String,
+    atvClient: TvRemoteClient?,
+    companionClient: CompanionClient,
+    atvStatus: String,
     tvHost: String,
     tvCertificate: String,
     onDisconnect: () -> Unit
 ) {
     val context = LocalContext.current
-    fun voiceServiceIntent() = Intent(context, VoiceListeningService::class.java).apply {
-        putExtra(VoiceListeningService.EXTRA_HOST, tvHost)
-        putExtra(VoiceListeningService.EXTRA_CERT, tvCertificate)
-        putExtra(VoiceListeningService.EXTRA_NICKNAME, nickname)
-    }
+    val companionState by companionClient.state.collectAsState()
+    val voiceRunning by VoiceListeningService.running.collectAsState()
+    val voiceSnapshot by VoiceListeningService.snapshot.collectAsState()
+
     var commandStatus by remember { mutableStateOf("Ready") }
-    var listening by remember { mutableStateOf(false) }
-    var heardText by remember { mutableStateOf("Nothing heard yet") }
     var website by remember { mutableStateOf("") }
     var tvText by remember { mutableStateOf("") }
+    var quickCommand by remember { mutableStateOf("") }
     val activityLog = remember { mutableStateListOf<String>() }
 
     fun log(line: String) {
         activityLog.add(0, line)
-        while (activityLog.size > 12) activityLog.removeAt(activityLog.lastIndex)
+        while (activityLog.size > 16) activityLog.removeAt(activityLog.lastIndex)
     }
 
-    fun runAction(label: String, action: () -> Unit) {
-        try {
-            action()
+    fun voiceServiceIntent() = Intent(context, VoiceListeningService::class.java).apply {
+        putExtra(VoiceListeningService.EXTRA_HOST, tvHost)
+        putExtra(VoiceListeningService.EXTRA_CERT, tvCertificate)
+        putExtra(VoiceListeningService.EXTRA_NICKNAME, nickname)
+        val prefs = context.getSharedPreferences("seaflow_tv_pairing", Context.MODE_PRIVATE)
+        putExtra(VoiceListeningService.EXTRA_LANGUAGE, "en-IN")
+        putExtra(
+            VoiceListeningService.EXTRA_PREFER_OFFLINE,
+            prefs.getBoolean("prefer_offline_recognition", false)
+        )
+    }
+
+    fun runKey(label: String, keyCode: Int) {
+        val sentAtv = if (atvClient != null) {
+            runCatching { atvClient.press(keyCode) }.isSuccess
+        } else false
+        val sentCompanion = if (!sentAtv && companionState.connected) {
+            companionClient.pressKey(keyCode); true
+        } else false
+        val msg = when {
+            sentAtv -> label
+            sentCompanion -> "$label (via Companion)"
+            else -> "Not connected for $label"
+        }
+        commandStatus = msg
+        log("ACTION  ·  $msg")
+    }
+
+    fun runVolume(action: VolumeAction, label: String, atvKey: Int) {
+        if (companionState.connected) {
+            companionClient.volumeAction(action)
             commandStatus = label
-            log("ACTION  ·  $label")
-        } catch (error: Exception) {
-            commandStatus = error.localizedMessage ?: "The TV connection was lost."
-            log("ERROR  ·  $commandStatus")
+            log("ACTION  ·  $label (Companion)")
+        } else if (atvClient != null) {
+            runCatching { atvClient.press(atvKey) }
+                .onSuccess { commandStatus = label; log("ACTION  ·  $label") }
+                .onFailure { commandStatus = it.localizedMessage ?: "Failed"; log("ERROR  ·  $commandStatus") }
+        } else {
+            commandStatus = "Connect to your TV first."
         }
     }
 
-    fun processVoice(phrase: String) {
-        heardText = phrase
-        log("HEARD  ·  $phrase")
-        val command = phrase.trim()
-            .replace(Regex("(?i)^" + Regex.escape(nickname) + "[, ]*"), "")
-            .lowercase()
-        log("UNDERSTOOD  ·  $command")
-        when {
-            command.contains("play") && (command.contains("music") || command.contains("song")) ->
-                runAction("Opening YouTube Music search") { client.launchAppLink("https://music.youtube.com/search?q=random%20music") }
-            command.contains("open youtube") ->
-                runAction("Opening YouTube") { client.launchAppLink("https://www.youtube.com") }
-            command.contains("open chatgpt") || command.contains("open chat gpt") ->
-                runAction("Opening ChatGPT (uses the TV's installed app or browser association)") { client.launchAppLink("https://chatgpt.com/") }
-            command.contains("open gemini") ->
-                runAction("Opening Gemini (uses the TV's installed app or browser association)") { client.launchAppLink("https://gemini.google.com/") }
-            command.contains("ask chatgpt") || command.contains("ask gemini") -> {
-                val url = if (command.contains("chatgpt")) "https://chatgpt.com/" else "https://gemini.google.com/"
-                runAction("Opening AI assistant; type your question on its screen") { client.launchAppLink(url) }
-            }
-            command.contains("search") || command.contains("google") ->
-                runAction("Searching Google on TV") { client.launchAppLink("https://www.google.com/search?q=" + URLEncoder.encode(command, "UTF-8")) }
-            command.contains("open browser") || command.contains("open website") -> {
-                val rawUrl = Regex("(?i)(?:https?://)?(?:www\\.)?[a-z0-9-]+\\.[a-z]{2,}(?:/[^\\s]*)?").find(phrase)?.value
-                if (rawUrl != null) {
-                    val url = if (rawUrl.startsWith("http")) rawUrl else "https://$rawUrl"
-                    runAction("Opening $url") { client.launchAppLink(url) }
-                } else {
-                    commandStatus = "Say the full website address."
-                    log("NEEDS INPUT  ·  Website address not detected")
-                }
-            }
-            command.contains("volume up") -> runAction("Volume up") { client.press(24) }
-            command.contains("volume down") -> runAction("Volume down") { client.press(25) }
-            command.contains("mute") -> runAction("Mute") { client.press(164) }
-            command.contains("turn off tv") || command == "power off" -> runAction("Sending TV power key; hardware support varies") { client.press(177) }
-            command.contains("go home") || command == "home" -> runAction("Home") { client.press(3) }
-            command.contains("go back") || command == "back" -> runAction("Back") { client.press(4) }
-            command.contains("play pause") || command == "pause" || command == "play" -> runAction("Play / pause") { client.press(85) }
-            else -> {
-                commandStatus = "Command not recognized yet"
-                log("NOT MAPPED  ·  $phrase")
-            }
+    fun runMedia(action: MediaAction, label: String) {
+        if (companionState.connected) {
+            companionClient.mediaAction(action)
+            commandStatus = label
+            log("MEDIA  ·  $label")
+        } else if (atvClient != null) {
+            runCatching { atvClient.press(VoiceCommandParser.KEY_MEDIA_PLAY_PAUSE) }
+                .onSuccess { commandStatus = "Play / Pause"; log("MEDIA  ·  Play / Pause") }
+                .onFailure { commandStatus = it.localizedMessage ?: "Failed"; log("ERROR  ·  $commandStatus") }
+        } else {
+            commandStatus = "Connect to your TV first."
         }
     }
 
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    fun runLaunchApp(name: String, fallbackUrl: String) {
+        if (companionState.connected) {
+            companionClient.launchApp(name, fallbackUrl)
+            commandStatus = "Launching $name on TV"
+            log("APP  ·  $name")
+        } else if (atvClient != null) {
+            runCatching { atvClient.launchAppLink(fallbackUrl) }
+                .onSuccess { commandStatus = "Opening $name"; log("LINK  ·  $name") }
+                .onFailure { commandStatus = it.localizedMessage ?: "Failed"; log("ERROR  ·  $commandStatus") }
+        } else {
+            commandStatus = "Connect to your TV first."
+        }
+    }
+
+    fun runUrl(rawUrl: String) {
+        val url = rawUrl.trim().let { if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it" }
+        if (companionState.connected) {
+            companionClient.launchUrl(url)
+            commandStatus = "Opening $url"
+            log("URL  ·  $url")
+        } else if (atvClient != null) {
+            runCatching { atvClient.launchAppLink(url) }
+                .onSuccess { commandStatus = "Opening $url"; log("URL  ·  $url") }
+                .onFailure { commandStatus = it.localizedMessage ?: "Failed"; log("ERROR  ·  $commandStatus") }
+        } else {
+            commandStatus = "Connect to your TV first."
+        }
+    }
+
+    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             ContextCompat.startForegroundService(context, voiceServiceIntent())
-            listening = true
-            commandStatus = "Background voice listening started"
-            log("SYSTEM  ·  Foreground listening service started")
+            commandStatus = "Listening started for “Hey $nickname”"
+            log("SYSTEM  ·  Foreground listening started")
         } else {
             commandStatus = "Microphone permission is required for voice control."
             log("PERMISSION  ·  Microphone denied")
         }
     }
 
-    DisposableEffect(context, client) {
+    DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 val value = intent?.getStringExtra(VoiceListeningService.EXTRA_TEXT).orEmpty()
                 when (intent?.action) {
-                    VoiceListeningService.ACTION_HEARD -> { heardText = value; log("HEARD  ·  $value") }
-                    VoiceListeningService.ACTION_PARTIAL -> heardText = value
+                    VoiceListeningService.ACTION_HEARD -> log("HEARD  ·  $value")
                     VoiceListeningService.ACTION_STATE -> commandStatus = value
                     VoiceListeningService.ACTION_ERROR -> {
                         commandStatus = value
-                        log("LISTENER  ·  $value")
+                        log("ERROR  ·  $value")
                     }
-                    VoiceListeningService.ACTION_UNDERSTOOD -> log("UNDERSTOOD  ·  $value")
+                    VoiceListeningService.ACTION_UNDERSTOOD -> log("INTENT  ·  $value")
                     VoiceListeningService.ACTION_ACTION -> {
                         commandStatus = value
                         log("ACTION  ·  $value")
                     }
-                    VoiceListeningService.ACTION_UNMAPPED -> log("NOT MAPPED  ·  $value")
+                    VoiceListeningService.ACTION_UNMAPPED -> log("IGNORED  ·  $value")
+                    VoiceListeningService.ACTION_MOOD -> {
+                        val parts = value.split("|", limit = 3)
+                        log("TONE  ·  ${parts.firstOrNull()?.lowercase().orEmpty()}")
+                    }
                 }
             }
         }
@@ -164,100 +205,334 @@ internal fun TvRemoteScreen(
             addAction(VoiceListeningService.ACTION_UNDERSTOOD)
             addAction(VoiceListeningService.ACTION_ACTION)
             addAction(VoiceListeningService.ACTION_UNMAPPED)
+            addAction(VoiceListeningService.ACTION_MOOD)
         }
         if (Build.VERSION.SDK_INT >= 33) {
             context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
+            @Suppress("DEPRECATION")
             context.registerReceiver(receiver, filter)
         }
-        onDispose { try { context.unregisterReceiver(receiver) } catch (_: Exception) { } }
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
 
-    Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Column {
-                Text(nickname, style = MaterialTheme.typography.headlineMedium)
-                Text(status, style = MaterialTheme.typography.bodySmall)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Header bar
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(nickname, style = MaterialTheme.typography.headlineSmall, color = SeaflowColors.TextPrimary)
+                Text(
+                    text = buildString {
+                        append(if (companionState.connected) "Companion mTLS: ON" else "Companion: OFF")
+                        append("  ·  ")
+                        append(if (atvClient != null) "ATV Remote: ON" else "ATV Remote: OFF")
+                    },
+                    color = if (companionState.connected || atvClient != null) SeaflowColors.Success else SeaflowColors.Warning,
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
-            OutlinedButton(onClick = onDisconnect) { Text("Disconnect") }
+            OutlinedButton(onClick = onDisconnect) { Text("Back") }
         }
-        Card {
-            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("VOICE CONTROL", style = MaterialTheme.typography.titleMedium)
-                Text(if (listening) "Background listening is ON" else "Background listening is OFF")
-                Text("Heard: $heardText", style = MaterialTheme.typography.bodySmall)
+
+        // Signature synchronized Glass Assistant Panel + Mascot
+        GlassAssistantPanel(
+            snapshot = voiceSnapshot,
+            syncConnected = companionState.connected,
+            wakePhrase = "Hey $nickname"
+        )
+
+        // Voice Controls & Microphone Selector
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SeaflowColors.OceanSurface),
+            shape = RoundedCornerShape(20.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("VOICE ASSISTANT  ·  “HEY ${nickname.uppercase()}”", color = SeaflowColors.Cyan, style = MaterialTheme.typography.labelLarge)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
-                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                            ContextCompat.startForegroundService(context, voiceServiceIntent())
-                            listening = true
-                            commandStatus = "Background voice listening started"
-                            log("SYSTEM  ·  Listening enabled")
-                        } else permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    }, enabled = !listening, modifier = Modifier.weight(1f)) { Text("Start listening") }
-                    OutlinedButton(onClick = {
-                        context.stopService(Intent(context, VoiceListeningService::class.java))
-                        listening = false
-                        commandStatus = "Listening stopped"
-                        log("SYSTEM  ·  Listening stopped")
-                    }, enabled = listening, modifier = Modifier.weight(1f)) { Text("Stop") }
+                    Button(
+                        onClick = {
+                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                ContextCompat.startForegroundService(context, voiceServiceIntent())
+                                commandStatus = "Listening started"
+                                log("SYSTEM  ·  Listening enabled")
+                            } else {
+                                micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        enabled = !voiceRunning,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (voiceRunning) "Listening ON" else "Start Listening")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            context.stopService(Intent(context, VoiceListeningService::class.java))
+                            commandStatus = "Listening stopped"
+                            log("SYSTEM  ·  Listening stopped")
+                        },
+                        enabled = voiceRunning,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Stop")
+                    }
                 }
-                Text("Android keeps a microphone foreground-service notification visible while listening. You can stop it here or from system controls.", style = MaterialTheme.typography.bodySmall)
+
+                // Microphone selector
+                Text("ACTIVE MICROPHONE", color = SeaflowColors.TextMuted, style = MaterialTheme.typography.labelSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        MicSource.PHONE to "Phone",
+                        MicSource.TV to "TV",
+                        MicSource.AUTO to "Auto",
+                        MicSource.MUTED to "Mute"
+                    ).forEach { (source, label) ->
+                        val selected = voiceSnapshot.activeMic == source
+                        if (selected) {
+                            Button(
+                                onClick = {
+                                    context.startService(
+                                        Intent(context, VoiceListeningService::class.java)
+                                            .setAction(VoiceListeningService.ACTION_SELECT_MIC)
+                                            .putExtra(VoiceListeningService.EXTRA_MIC_SOURCE, source.name)
+                                    )
+                                    companionClient.selectMic(source, source == MicSource.MUTED)
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = SeaflowColors.Aqua)
+                            ) { Text(label) }
+                        } else {
+                            OutlinedButton(
+                                onClick = {
+                                    context.startService(
+                                        Intent(context, VoiceListeningService::class.java)
+                                            .setAction(VoiceListeningService.ACTION_SELECT_MIC)
+                                            .putExtra(VoiceListeningService.EXTRA_MIC_SOURCE, source.name)
+                                    )
+                                    companionClient.selectMic(source, source == MicSource.MUTED)
+                                }
+                            ) { Text(label) }
+                        }
+                    }
+                }
+
+                if (companionState.connected) {
+                    Text(
+                        text = "TV Mic: ${if (companionState.tvMicAvailable) "Available" else "Off"} · NS ${yn(companionState.tvEffects.noiseSuppressor)} · AEC ${yn(companionState.tvEffects.echoCanceler)} · AGC ${yn(companionState.tvEffects.automaticGainControl)}",
+                        color = SeaflowColors.TextDim,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+
+                // Quick typed assistant command (great for testing & quiet rooms!)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextField(
+                        value = quickCommand,
+                        onValueChange = { quickCommand = it },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("Ask SEA FLOW (e.g. open youtube)") },
+                        singleLine = true
+                    )
+                    Button(
+                        onClick = {
+                            if (quickCommand.isNotBlank()) {
+                                val cmd = quickCommand.trim()
+                                quickCommand = ""
+                                ContextCompat.startForegroundService(
+                                    context,
+                                    voiceServiceIntent()
+                                        .setAction(VoiceListeningService.ACTION_TRIGGER_PROMPT)
+                                        .putExtra(VoiceListeningService.EXTRA_TEXT, cmd)
+                                )
+                            }
+                        },
+                        enabled = quickCommand.isNotBlank()
+                    ) { Text("Run") }
+                }
+
+                Text(
+                    "Uses Android SpeechRecognizer inside a user-started foreground service (not offline DSP always-on wake-word).",
+                    color = SeaflowColors.TextDim,
+                    style = MaterialTheme.typography.labelSmall
+                )
             }
         }
-        Card {
-            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("REMOTE CONTROL", style = MaterialTheme.typography.titleMedium)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                    Button(onClick = { runAction("Up") { client.press(19) } }) { Text("▲") }
+
+        // D-Pad & Navigation
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SeaflowColors.OceanSurface),
+            shape = RoundedCornerShape(20.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("REMOTE CONTROL", color = SeaflowColors.Cyan, style = MaterialTheme.typography.labelLarge)
+                Button(onClick = { runKey("Up", VoiceCommandParser.KEY_DPAD_UP) }) { Text("▲") }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    Button(onClick = { runKey("Left", VoiceCommandParser.KEY_DPAD_LEFT) }) { Text("◀") }
+                    Button(onClick = { runKey("Select", VoiceCommandParser.KEY_DPAD_CENTER) }) { Text("OK") }
+                    Button(onClick = { runKey("Right", VoiceCommandParser.KEY_DPAD_RIGHT) }) { Text("▶") }
+                }
+                Button(onClick = { runKey("Down", VoiceCommandParser.KEY_DPAD_DOWN) }) { Text("▼") }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    OutlinedButton(onClick = { runKey("Back", VoiceCommandParser.KEY_BACK) }) { Text("Back") }
+                    OutlinedButton(onClick = { runKey("Home", VoiceCommandParser.KEY_HOME) }) { Text("Home") }
+                    OutlinedButton(onClick = { runKey("Menu", VoiceCommandParser.KEY_MENU) }) { Text("Menu") }
+                    OutlinedButton(onClick = { runKey("Power", VoiceCommandParser.KEY_TV_POWER) }) { Text("Power") }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    Button(onClick = { runAction("Left") { client.press(21) } }) { Text("◀") }
-                    Button(onClick = { runAction("Select") { client.press(23) } }) { Text("OK") }
-                    Button(onClick = { runAction("Right") { client.press(22) } }) { Text("▶") }
+                    Button(onClick = { runVolume(VolumeAction.UP, "Volume up", VoiceCommandParser.KEY_VOLUME_UP) }) { Text("Vol +") }
+                    Button(onClick = { runVolume(VolumeAction.DOWN, "Volume down", VoiceCommandParser.KEY_VOLUME_DOWN) }) { Text("Vol −") }
+                    OutlinedButton(onClick = { runVolume(VolumeAction.MUTE, "Mute", VoiceCommandParser.KEY_VOLUME_MUTE) }) { Text("Mute") }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                    Button(onClick = { runAction("Down") { client.press(20) } }) { Text("▼") }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    OutlinedButton(onClick = { runMedia(MediaAction.PREVIOUS, "Previous") }) { Text("⏮") }
+                    OutlinedButton(onClick = { runMedia(MediaAction.REWIND, "Rewind") }) { Text("⏪") }
+                    Button(onClick = { runMedia(MediaAction.PLAY_PAUSE, "Play / Pause") }) { Text("⏯") }
+                    OutlinedButton(onClick = { runMedia(MediaAction.STOP, "Stop") }) { Text("⏹") }
+                    OutlinedButton(onClick = { runMedia(MediaAction.FAST_FORWARD, "Fast Forward") }) { Text("⏩") }
+                    OutlinedButton(onClick = { runMedia(MediaAction.NEXT, "Next") }) { Text("⏭") }
                 }
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            OutlinedButton(onClick = { runAction("Back") { client.press(4) } }) { Text("Back") }
-            OutlinedButton(onClick = { runAction("Home") { client.press(3) } }) { Text("Home") }
-            OutlinedButton(onClick = { runAction("Menu") { client.press(82) } }) { Text("Menu") }
+
+        // Quick Apps & Real Installed TV Apps from Companion
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SeaflowColors.OceanSurface),
+            shape = RoundedCornerShape(20.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("TV APPLICATIONS", color = SeaflowColors.Cyan, style = MaterialTheme.typography.labelLarge)
+                    if (companionState.connected) {
+                        OutlinedButton(onClick = { companionClient.refreshAppList() }) { Text("Refresh") }
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { runLaunchApp("YouTube", "https://www.youtube.com") }) { Text("YouTube") }
+                    Button(onClick = { runLaunchApp("YouTube Music", "https://music.youtube.com") }) { Text("Music") }
+                    OutlinedButton(onClick = { runLaunchApp("Netflix", "https://www.netflix.com") }) { Text("Netflix") }
+                    OutlinedButton(onClick = { runLaunchApp("Prime Video", "https://www.primevideo.com") }) { Text("Prime") }
+                    OutlinedButton(onClick = { runLaunchApp("Hotstar", "https://www.hotstar.com") }) { Text("Hotstar") }
+                    OutlinedButton(onClick = { runLaunchApp("ChatGPT", "https://chatgpt.com/") }) { Text("ChatGPT") }
+                    OutlinedButton(onClick = { runLaunchApp("Gemini", "https://gemini.google.com/") }) { Text("Gemini") }
+                }
+                if (companionState.installedApps.isNotEmpty()) {
+                    Text(
+                        "Installed on TV (${companionState.installedApps.size})",
+                        color = SeaflowColors.TextMuted,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        companionState.installedApps.take(18).forEach { app ->
+                            OutlinedButton(onClick = {
+                                companionClient.launchApp(app.packageName)
+                                commandStatus = "Launching ${app.label}"
+                                log("APP  ·  ${app.label}")
+                            }) {
+                                Text(app.label.take(18))
+                            }
+                        }
+                    }
+                }
+            }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            OutlinedButton(onClick = { runAction("Power command sent; TV support varies") { client.press(177) } }) { Text("Power") }
-            Button(onClick = { runAction("Volume up") { client.press(24) } }) { Text("Vol +") }
-            Button(onClick = { runAction("Volume down") { client.press(25) } }) { Text("Vol −") }
-            Button(onClick = { runAction("Mute") { client.press(164) } }) { Text("Mute") }
+
+        // Text input & Website URL
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SeaflowColors.OceanSurface),
+            shape = RoundedCornerShape(20.dp)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextField(
+                    value = tvText,
+                    onValueChange = { tvText = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Type into focused TV field") },
+                    singleLine = true
+                )
+                OutlinedButton(
+                    onClick = {
+                        val txt = tvText
+                        if (atvClient != null) {
+                            runCatching { atvClient.sendText(txt) }
+                                .onSuccess { commandStatus = "Text sent"; log("TEXT  ·  Sent to TV"); tvText = "" }
+                                .onFailure { commandStatus = it.localizedMessage ?: "Failed" }
+                        } else if (companionState.connected) {
+                            companionClient.sendText(txt); commandStatus = "Text sent via Companion"; tvText = ""
+                        }
+                    },
+                    enabled = tvText.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Send Text to TV") }
+
+                TextField(
+                    value = website,
+                    onValueChange = { website = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Website URL") },
+                    singleLine = true
+                )
+                OutlinedButton(
+                    onClick = { runUrl(website); website = "" },
+                    enabled = website.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Open Website on TV") }
+            }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { runAction("Opening YouTube") { client.launchAppLink("https://www.youtube.com") } }, modifier = Modifier.weight(1f)) { Text("YouTube") }
-            Button(onClick = { runAction("Opening YouTube Music") { client.launchAppLink("https://music.youtube.com") } }, modifier = Modifier.weight(1f)) { Text("Music") }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { runAction("Opening ChatGPT") { client.launchAppLink("https://chatgpt.com/") } }, modifier = Modifier.weight(1f)) { Text("ChatGPT") }
-            OutlinedButton(onClick = { runAction("Opening Gemini") { client.launchAppLink("https://gemini.google.com/") } }, modifier = Modifier.weight(1f)) { Text("Gemini") }
-        }
-        TextField(value = tvText, onValueChange = { tvText = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Type into the focused TV field") }, singleLine = true)
-        OutlinedButton(onClick = {
-            try { client.sendText(tvText); commandStatus = "Text sent to TV"; log("ACTION  ·  Text sent to TV"); tvText = "" }
-            catch (error: Exception) { commandStatus = error.localizedMessage ?: "Text entry failed" }
-        }, enabled = tvText.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Send text to TV") }
-        TextField(value = website, onValueChange = { website = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Website URL") }, singleLine = true)
-        OutlinedButton(onClick = {
-            val url = website.trim().let { if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it" }
-            runAction("Opening $url") { client.launchAppLink(url) }
-        }, enabled = website.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Open website on TV") }
-        Text("CURRENT STATUS  ·  $commandStatus", style = MaterialTheme.typography.titleSmall)
-        Card {
+
+        // Live activity log
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SeaflowColors.OceanSurface),
+            shape = RoundedCornerShape(20.dp)
+        ) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("LIVE ACTIVITY", style = MaterialTheme.typography.titleMedium)
-                if (activityLog.isEmpty()) Text("Your heard words, interpretation and TV actions will appear here.", style = MaterialTheme.typography.bodySmall)
-                activityLog.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                Text("LIVE ACTIVITY  ·  $commandStatus", color = SeaflowColors.AquaSoft, style = MaterialTheme.typography.labelLarge)
+                if (companionState.lastActionStatus.isNotBlank()) {
+                    Text("TV: ${companionState.lastActionStatus}", color = SeaflowColors.TextMuted, style = MaterialTheme.typography.bodySmall)
+                }
+                if (activityLog.isEmpty()) {
+                    Text(
+                        "Voice transcripts, commands, and TV responses will appear here.",
+                        color = SeaflowColors.TextDim,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                } else {
+                    activityLog.forEach { Text(it, color = SeaflowColors.TextMuted, style = MaterialTheme.typography.bodySmall) }
+                }
             }
         }
-        Text("Try: “$nickname, open YouTube”, “$nickname, play random music”, “$nickname, open ChatGPT”, “$nickname, search weather tomorrow”, or “$nickname, volume up”.", style = MaterialTheme.typography.bodySmall)
+
+        Text(
+            "Status: $atvStatus",
+            color = SeaflowColors.TextDim,
+            style = MaterialTheme.typography.labelSmall
+        )
+        StgFooter()
     }
 }
+
+private fun yn(flag: Boolean): String = if (flag) "ON" else "OFF"

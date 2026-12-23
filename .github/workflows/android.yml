@@ -5,7 +5,7 @@ permissions:
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/seaflow-ecosystem]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -16,36 +16,71 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Run protocol unit tests
+
+      - name: Run unit tests (shared, mobile, TV)
         run: gradle testDebugUnitTest
-      - name: Assemble debug APK
-        run: gradle assembleDebug
-      - name: Upload debug APK
+
+      - name: Assemble debug and release APKs (Mobile & TV)
+        env:
+          SEAFLOW_KEYSTORE_PATH: ${{ secrets.SEAFLOW_KEYSTORE_PATH }}
+          SEAFLOW_KEYSTORE_PASSWORD: ${{ secrets.SEAFLOW_KEYSTORE_PASSWORD }}
+          SEAFLOW_KEY_ALIAS: ${{ secrets.SEAFLOW_KEY_ALIAS }}
+          SEAFLOW_KEY_PASSWORD: ${{ secrets.SEAFLOW_KEY_PASSWORD }}
+        run: gradle :app:assembleDebug :tvapp:assembleDebug :app:assembleRelease :tvapp:assembleRelease
+
+      - name: Stage APK outputs
+        run: |
+          mkdir -p artifacts
+          cp app/build/outputs/apk/debug/app-debug.apk artifacts/seaflow-mobile-debug.apk
+          cp tvapp/build/outputs/apk/debug/tvapp-debug.apk artifacts/seaflow-tv-debug.apk
+          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            cp app/build/outputs/apk/release/app-release.apk artifacts/seaflow-mobile-release.apk
+          elif [ -f app/build/outputs/apk/release/app-release-unsigned.apk ]; then
+            cp app/build/outputs/apk/release/app-release-unsigned.apk artifacts/seaflow-mobile-release-unsigned.apk
+          fi
+          if [ -f tvapp/build/outputs/apk/release/tvapp-release.apk ]; then
+            cp tvapp/build/outputs/apk/release/tvapp-release.apk artifacts/seaflow-tv-release.apk
+          elif [ -f tvapp/build/outputs/apk/release/tvapp-release-unsigned.apk ]; then
+            cp tvapp/build/outputs/apk/release/tvapp-release-unsigned.apk artifacts/seaflow-tv-release-unsigned.apk
+          fi
+          ls -lh artifacts/
+
+      - name: Upload SEA FLOW Mobile APKs
         uses: actions/upload-artifact@v4
         with:
-          name: seaflow-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: seaflow-mobile-apks
+          path: artifacts/seaflow-mobile-*.apk
           if-no-files-found: error
-      - name: Publish standalone APK for AppKart
+
+      - name: Upload SEA FLOW TV APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: seaflow-tv-apks
+          path: artifacts/seaflow-tv-*.apk
+          if-no-files-found: error
+
+      - name: Publish standalone APKs for AppKart
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: appkart-latest
-          name: SEA FLOW — Latest APK
+          name: SEA FLOW — Latest APKs (Mobile & TV)
           body: |
-            Latest debug APK built from the repository source.
-            This is a debug-signed build, not a production-signed release.
+            Latest SEA FLOW Mobile (`com.seaflow.remote`) and Android TV (`com.seaflow.tv`) APKs built from `main`.
           prerelease: true
           draft: false
           make_latest: false
           overwrite_files: true
           files: |
-            app/build/outputs/apk/debug/app-debug.apk
+            artifacts/*.apk
