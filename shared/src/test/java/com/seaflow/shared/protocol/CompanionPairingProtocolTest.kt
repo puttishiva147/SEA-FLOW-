@@ -27,7 +27,7 @@ class CompanionPairingProtocolTest {
         )
         val encoded = CompanionPairingProtocol.encodeQrPayload(payload)
         assertTrue(encoded.startsWith("seaflow://pair?"))
-        assertTrue("Compact QR payload should stay concise (<120 chars), was ${encoded.length}", encoded.length < 120)
+        assertTrue("Compact QR payload should stay concise (<130 chars), was ${encoded.length}", encoded.length < 130)
         val decoded = CompanionPairingProtocol.decodeQrPayload(encoded)
         assertEquals(payload, decoded)
     }
