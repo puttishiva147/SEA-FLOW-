@@ -42,6 +42,8 @@ object VoiceCommandParser {
     const val KEY_MENU = 82
     const val KEY_MEDIA_PLAY_PAUSE = 85
     const val KEY_VOLUME_MUTE = 164
+    const val KEY_CHANNEL_UP = 166
+    const val KEY_CHANNEL_DOWN = 167
     const val KEY_SETTINGS = 176
     const val KEY_TV_POWER = 177
 
@@ -211,6 +213,10 @@ object VoiceCommandParser {
                 ParsedCommand.KeyAction(KEY_DPAD_RIGHT, "Right", "Right.")
             clean == "ok" || clean == "select" || clean == "enter" || clean == "click" || clean == "okay" ->
                 ParsedCommand.KeyAction(KEY_DPAD_CENTER, "Select", "Selected.")
+            clean.contains("channel up") || clean.contains("next channel") || clean.contains("agla channel") ->
+                ParsedCommand.KeyAction(KEY_CHANNEL_UP, "Channel +", "Channel up.")
+            clean.contains("channel down") || clean.contains("previous channel") || clean.contains("pichla channel") ->
+                ParsedCommand.KeyAction(KEY_CHANNEL_DOWN, "Channel −", "Channel down.")
             clean.contains("turn off tv") || clean == "power off" || clean.contains("sleep tv") ||
                 clean.contains("tv band") || clean.contains("tv off") ->
                 ParsedCommand.KeyAction(KEY_TV_POWER, "Power", "Sending TV power command.")

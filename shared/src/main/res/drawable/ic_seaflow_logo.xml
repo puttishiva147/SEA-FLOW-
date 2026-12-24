@@ -1,13 +1,32 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="128dp"
-    android:height="128dp"
-    android:viewportWidth="128"
-    android:viewportHeight="128">
-    <path android:fillColor="#00000000" android:strokeColor="#25C7E8" android:strokeWidth="5" android:strokeLineCap="round"
-        android:pathData="M42,24 Q64,4 86,24 M50,34 Q64,22 78,34 M58,44 Q64,38 70,44" />
-    <path android:fillColor="#00000000" android:strokeColor="#F3F7FC" android:strokeWidth="5" android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M24,48 L104,48 Q110,48 110,54 L110,88 Q110,94 104,94 L24,94 Q18,94 18,88 L18,54 Q18,48 24,48 Z" />
-    <path android:fillColor="#25C7E8" android:pathData="M55,59 L55,83 L77,71 Z" />
-    <path android:fillColor="#25C7E8" android:pathData="M10,103 Q28,92 46,103 Q64,114 82,103 Q100,92 118,103 L118,110 Q100,99 82,110 Q64,121 46,110 Q28,99 10,110 Z" />
-    <path android:fillColor="#4D86FF" android:pathData="M18,115 Q34,106 50,115 Q66,124 82,115 Q98,106 114,115 L114,120 Q98,111 82,120 Q66,129 50,120 Q34,111 18,120 Z" />
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Official SEA FLOW App Icon: Clean architectural charcoal frame with crisp dual flowing 'S' wave mark -->
+    <path
+        android:fillColor="#111827"
+        android:pathData="M24,0 L84,0 Q108,0 108,24 L108,84 Q108,108 84,108 L24,108 Q0,108 0,84 L0,24 Q0,0 24,0 Z" />
+
+    <!-- Subtle inner tonal ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#223047"
+        android:strokeWidth="1.5"
+        android:pathData="M28,12 L80,12 Q96,12 96,28 L96,80 Q96,96 80,96 L28,96 Q12,96 12,80 L12,28 Q12,12 28,12 Z" />
+
+    <!-- Upper precision flow ribbon (Ocean Cyan) -->
+    <path
+        android:fillColor="#00A6C4"
+        android:pathData="M31,42 C31,29 41,22 57,22 L76,22 C79,22 81,24 81,27 C81,30 79,32 76,32 L57,32 C47,32 42,35 42,41 C42,46 47,49 56,50 L62,51 C73,52 81,58 81,69 L81,70 C81,73 78,75 75,75 L69,75 C69,66 64,61 54,60 L48,59 C37,57 31,51 31,42 Z" />
+
+    <!-- Lower precision flow ribbon (Pure White + Coral accent node) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M77,66 C77,79 67,86 51,86 L32,86 C29,86 27,84 27,81 C27,78 29,76 32,76 L51,76 C61,76 66,73 66,67 C66,62 61,59 52,58 L46,57 C35,56 27,50 27,39 L27,38 C27,35 30,33 33,33 L39,33 C39,42 44,47 54,48 L60,49 C71,51 77,57 77,66 Z" />
+
+    <!-- Signal dot (Warm Coral accent) -->
+    <path
+        android:fillColor="#F06449"
+        android:pathData="M80,27 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0" />
 </vector>

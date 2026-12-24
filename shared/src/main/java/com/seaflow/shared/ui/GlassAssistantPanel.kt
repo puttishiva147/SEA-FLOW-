@@ -30,11 +30,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.seaflow.shared.protocol.AssistantState
 import com.seaflow.shared.protocol.AssistantSyncSnapshot
 import com.seaflow.shared.protocol.MicSource
@@ -42,10 +42,7 @@ import com.seaflow.shared.protocol.SeaflowMood
 import kotlin.math.abs
 import kotlin.math.sin
 
-/**
- * Shared translucent glass assistant panel rendered on both SEA FLOW Mobile and TV
- * so both endpoints look and behave like one unified assistant.
- */
+/** Clean white architectural assistant activity panel shared by Mobile and TV. */
 @Composable
 fun GlassAssistantPanel(
     snapshot: AssistantSyncSnapshot,
@@ -57,18 +54,17 @@ fun GlassAssistantPanel(
 ) {
     val accent by animateColorAsState(
         targetValue = when (snapshot.state) {
-            AssistantState.WAKE -> SeaflowColors.Aqua
-            AssistantState.LISTENING -> SeaflowColors.Aqua
-            AssistantState.PROCESSING -> SeaflowColors.WaveBlue
-            AssistantState.SPEAKING -> SeaflowColors.Cyan
-            AssistantState.ERROR -> SeaflowColors.Error
-            AssistantState.STANDBY -> SeaflowColors.AquaSoft
+            AssistantState.WAKE, AssistantState.LISTENING -> SeaflowColors.Coral
+            AssistantState.PROCESSING -> SeaflowColors.Amber
+            AssistantState.SPEAKING -> SeaflowColors.Teal
+            AssistantState.ERROR -> SeaflowColors.Coral
+            AssistantState.STANDBY -> SeaflowColors.Charcoal
         },
         label = "assistant_accent"
     )
 
     val stateLabel = when (snapshot.state) {
-        AssistantState.STANDBY -> "STANDBY"
+        AssistantState.STANDBY -> "READY"
         AssistantState.WAKE -> "AWAKE"
         AssistantState.LISTENING -> "LISTENING"
         AssistantState.PROCESSING -> "PROCESSING"
@@ -77,33 +73,26 @@ fun GlassAssistantPanel(
     }
 
     val micLabel = when {
-        snapshot.micMuted || snapshot.activeMic == MicSource.MUTED -> "MIC MUTED"
+        snapshot.micMuted || snapshot.activeMic == MicSource.MUTED -> "MUTED"
         snapshot.activeMic == MicSource.TV -> "TV MIC"
-        snapshot.activeMic == MicSource.AUTO -> "AUTO MIC"
+        snapshot.activeMic == MicSource.AUTO -> "AUTO"
         else -> "PHONE MIC"
     }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(if (compactOverlay) 28.dp else 24.dp),
-        color = Color.Transparent,
-        border = BorderStroke(1.dp, accent.copy(alpha = if (snapshot.state.isActiveOverlayState) 0.65f else 0.30f))
+        shape = RoundedCornerShape(if (compactOverlay) 24.dp else 20.dp),
+        color = if (compactOverlay) Color(0xF7FFFFFF) else SeaflowColors.Surface,
+        shadowElevation = if (compactOverlay) 10.dp else 3.dp,
+        border = BorderStroke(
+            width = if (snapshot.state.isActiveOverlayState) 1.5.dp else 1.dp,
+            color = if (snapshot.state.isActiveOverlayState) accent.copy(alpha = 0.55f) else SeaflowColors.Border
+        )
     ) {
         Column(
-            modifier = Modifier
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(
-                            Color(0xDC0F344C),
-                            Color(0xCC0A2236),
-                            Color(0xE0071828)
-                        )
-                    )
-                )
-                .padding(if (compactOverlay) 18.dp else 16.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compactOverlay) 10.dp else 12.dp)
+            modifier = Modifier.padding(if (compactOverlay) 16.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Top bar: brand label + state indicator + sync/mic badges
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -115,39 +104,36 @@ fun GlassAssistantPanel(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(9.dp)
+                            .size(8.dp)
                             .clip(CircleShape)
                             .background(accent)
                     )
                     Text(
-                        text = "SEA FLOW  ·  $stateLabel",
+                        text = "ASSISTANT · $stateLabel",
                         color = accent,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
                     )
                 }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    StatusChip(
-                        text = micLabel,
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ConnectionPill(
+                        label = micLabel,
                         color = if (snapshot.micMuted || snapshot.activeMic == MicSource.MUTED) {
-                            SeaflowColors.Warning
+                            SeaflowColors.Amber
                         } else {
-                            SeaflowColors.AquaSoft
+                            SeaflowColors.Slate
                         }
                     )
                     if (!compactOverlay) {
-                        StatusChip(
-                            text = if (syncConnected) "SYNCED" else "LOCAL",
-                            color = if (syncConnected) SeaflowColors.Success else SeaflowColors.TextMuted
+                        ConnectionPill(
+                            label = if (syncConnected) "SYNCED" else "OFFLINE",
+                            color = if (syncConnected) SeaflowColors.Emerald else SeaflowColors.Muted
                         )
                     }
                 }
             }
 
-            // Center row: animated mascot + live transcript / assistant reply
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -158,34 +144,35 @@ fun GlassAssistantPanel(
                     mood = snapshot.mood,
                     audioLevel = snapshot.audioLevel,
                     gifRawResId = gifRawResId,
-                    modifier = Modifier.size(if (compactOverlay) 96.dp else 112.dp)
+                    modifier = Modifier.size(if (compactOverlay) 72.dp else 88.dp)
                 )
 
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     val primaryText = when {
                         snapshot.state == AssistantState.LISTENING && snapshot.partialTranscript.isNotBlank() ->
                             "“${snapshot.partialTranscript}”"
                         snapshot.state == AssistantState.LISTENING || snapshot.state == AssistantState.WAKE ->
-                            "I'm listening…"
+                            "Listening for your command…"
                         snapshot.state == AssistantState.PROCESSING && snapshot.finalTranscript.isNotBlank() ->
                             "“${snapshot.finalTranscript}”"
                         snapshot.state == AssistantState.PROCESSING ->
-                            "Thinking…"
+                            "Sending command to TV…"
                         snapshot.assistantText.isNotBlank() ->
                             snapshot.assistantText
                         snapshot.finalTranscript.isNotBlank() ->
                             "“${snapshot.finalTranscript}”"
                         else ->
-                            "Say “$wakePhrase” followed by a command."
+                            "Tap Speak or say “$wakePhrase”."
                     }
 
                     Text(
                         text = primaryText,
-                        color = SeaflowColors.TextPrimary,
+                        color = SeaflowColors.Charcoal,
                         style = if (compactOverlay) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -193,14 +180,13 @@ fun GlassAssistantPanel(
                     if (snapshot.lastAction.isNotBlank()) {
                         Text(
                             text = snapshot.lastAction,
-                            color = SeaflowColors.AquaSoft,
+                            color = SeaflowColors.Teal,
                             style = MaterialTheme.typography.bodySmall,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    // Audio activity bar during listening / processing / speaking
                     if (snapshot.state.isActiveOverlayState) {
                         AudioActivityBars(
                             level = snapshot.audioLevel,
@@ -209,32 +195,16 @@ fun GlassAssistantPanel(
                         )
                     } else if (!compactOverlay) {
                         Text(
-                            text = "Tone: ${moodDisplayLabel(snapshot.mood)} · ${snapshot.moodCaption}",
-                            color = SeaflowColors.TextDim,
+                            text = "${moodDisplayLabel(snapshot.mood)} · ${snapshot.moodCaption}",
+                            color = SeaflowColors.Muted,
                             style = MaterialTheme.typography.labelSmall,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun StatusChip(text: String, color: Color) {
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = color.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.45f))
-    ) {
-        Text(
-            text = text,
-            color = color,
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-        )
     }
 }
 
@@ -249,27 +219,27 @@ private fun AudioActivityBars(
         initialValue = 0f,
         targetValue = (Math.PI * 2).toFloat(),
         animationSpec = infiniteRepeatable(
-            tween(if (isProcessing) 900 else 650, easing = FastOutSlowInEasing),
+            tween(if (isProcessing) 900 else 600, easing = FastOutSlowInEasing),
             RepeatMode.Restart
         ),
         label = "bar_phase"
     )
     val bars = 12
-    val effectiveLevel = level.coerceIn(0.18f, 1f)
+    val effectiveLevel = level.coerceIn(0.22f, 1f)
     Row(
-        modifier = Modifier.fillMaxWidth().height(20.dp),
+        modifier = Modifier.fillMaxWidth().height(18.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         for (i in 0 until bars) {
             val wave = abs(sin(phase + i * 0.55f))
-            val barH = (4f + wave * 15f * effectiveLevel).dp
+            val barH = (4f + wave * 13f * effectiveLevel).dp
             Box(
                 modifier = Modifier
-                    .width(4.dp)
+                    .width(3.5.dp)
                     .height(barH)
                     .clip(RoundedCornerShape(99.dp))
-                    .background(color.copy(alpha = 0.55f + 0.45f * wave))
+                    .background(color.copy(alpha = 0.5f + 0.5f * wave))
             )
         }
         Spacer(Modifier.weight(1f))

@@ -3,55 +3,34 @@
     android:height="180dp"
     android:viewportWidth="320"
     android:viewportHeight="180">
-    <!-- Deep ocean navy TV banner preserving the official SEA FLOW logo mark -->
+    <!-- Clean architectural white Leanback TV banner with official SEA FLOW brand mark -->
     <path
-        android:fillColor="#061120"
-        android:pathData="M0,0h320v180h-320z" />
+        android:fillColor="#FFFFFF"
+        android:pathData="M0,0 L320,0 L320,180 L0,180 Z" />
     <path
-        android:fillColor="#0D2542"
-        android:pathData="M0,120 Q80,96 160,120 Q240,144 320,120 L320,180 L0,180 Z" />
+        android:fillColor="#F1F5F9"
+        android:pathData="M0,168 L320,168 L320,180 L0,180 Z" />
     <path
-        android:fillColor="#0F3054"
-        android:pathData="M0,142 Q90,124 180,144 Q255,160 320,138 L320,180 L0,180 Z" />
+        android:fillColor="#0097B2"
+        android:pathData="M0,168 L130,168 L130,174 L0,174 Z" />
+    <path
+        android:fillColor="#E85D4A"
+        android:pathData="M130,168 L176,168 L176,174 L130,174 Z" />
 
-    <!-- Official SEA FLOW icon centered-left -->
+    <!-- Official dual-ribbon mark centered -->
     <group
-        android:translateX="42"
-        android:translateY="30"
+        android:translateX="110"
+        android:translateY="38"
         android:scaleX="0.92"
         android:scaleY="0.92">
         <path
-            android:fillColor="#00000000"
-            android:strokeColor="#25C7E8"
-            android:strokeWidth="5"
-            android:strokeLineCap="round"
-            android:pathData="M42,24 Q64,4 86,24 M50,34 Q64,22 78,34 M58,44 Q64,38 70,44" />
+            android:fillColor="#0097B2"
+            android:pathData="M29,40 C29,25 40,17 58,17 L79,17 C82,17 85,20 85,23 C85,26 82,29 79,29 L58,29 C46,29 41,33 41,39 C41,45 47,48 57,49 L63,50 C76,52 85,59 85,71 L85,72 C85,76 82,78 78,78 L71,78 C71,68 65,62 54,61 L48,60 C35,58 29,51 29,40 Z" />
         <path
-            android:fillColor="#00000000"
-            android:strokeColor="#F3F7FC"
-            android:strokeWidth="5"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:pathData="M24,48 L104,48 Q110,48 110,54 L110,88 Q110,94 104,94 L24,94 Q18,94 18,88 L18,54 Q18,48 24,48 Z" />
+            android:fillColor="#111827"
+            android:pathData="M79,68 C79,83 68,91 50,91 L29,91 C26,91 23,88 23,85 C23,82 26,79 29,79 L50,79 C62,79 67,75 67,69 C67,63 61,60 51,59 L45,58 C32,56 23,49 23,37 L23,36 C23,32 26,30 30,30 L37,30 C37,40 43,46 54,47 L60,48 C73,50 79,57 79,68 Z" />
         <path
-            android:fillColor="#25C7E8"
-            android:pathData="M55,59 L55,83 L77,71 Z" />
-        <path
-            android:fillColor="#25C7E8"
-            android:pathData="M10,103 Q28,92 46,103 Q64,114 82,103 Q100,92 118,103 L118,110 Q100,99 82,110 Q64,121 46,110 Q28,99 10,110 Z" />
-        <path
-            android:fillColor="#4D86FF"
-            android:pathData="M18,115 Q34,106 50,115 Q66,124 82,115 Q98,106 114,115 L114,120 Q98,111 82,120 Q66,129 50,120 Q34,111 18,120 Z" />
+            android:fillColor="#E85D4A"
+            android:pathData="M82,23 m-6,0 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0" />
     </group>
-
-    <!-- Stylized minimalist wave accents -->
-    <path
-        android:fillColor="#25C7E8"
-        android:pathData="M174,88 L280,88 L280,91 L174,91 Z" />
-    <path
-        android:fillColor="#39DCCB"
-        android:pathData="M174,102 L242,102 L242,105 L174,105 Z" />
-    <path
-        android:fillColor="#4D86FF"
-        android:pathData="M174,116 L262,116 L262,119 L174,119 Z" />
 </vector>

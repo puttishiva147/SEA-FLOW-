@@ -15,14 +15,14 @@ object CompanionConstants {
     const val MAX_CONTROL_FRAME_BYTES = 64 * 1024
     const val MAX_AUDIO_FRAME_BYTES = 16 * 1024
     const val MAX_TTS_FRAME_BYTES = 32 * 1024
-    const val HEARTBEAT_INTERVAL_MS = 8_000L
-    const val HEARTBEAT_TIMEOUT_MS = 24_000L
+    const val HEARTBEAT_INTERVAL_MS = 6_000L
+    const val HEARTBEAT_TIMEOUT_MS = 20_000L
     const val CONNECT_TIMEOUT_MS = 8_000
     const val PAIRING_SOCKET_TIMEOUT_MS = 90_000
     const val MAX_CONSUMED_NONCES = 128
-    const val PAIRING_RATE_LIMIT_MS = 1_500L
+    const val PAIRING_RATE_LIMIT_MS = 500L
     const val MIN_RECONNECT_MS = 1_000L
-    const val MAX_RECONNECT_MS = 30_000L
+    const val MAX_RECONNECT_MS = 25_000L
 
     // Wire frame types
     const val FRAME_CONTROL: Byte = 0x01
@@ -60,6 +60,7 @@ object CompanionConstants {
         const val CMD_MEDIA = "CMD_MEDIA"
         const val CMD_VOLUME = "CMD_VOLUME"
         const val CMD_TEXT = "CMD_TEXT"
+        const val CMD_SEARCH = "CMD_SEARCH"
         const val CMD_LIST_APPS = "CMD_LIST_APPS"
 
         const val ACTION_STATUS = "ACTION_STATUS"

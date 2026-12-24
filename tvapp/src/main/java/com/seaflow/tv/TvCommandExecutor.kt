@@ -1,5 +1,7 @@
 package com.seaflow.tv
 
+import android.Manifest
+import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,12 +12,15 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.view.KeyEvent
 import android.view.View
+import androidx.core.content.ContextCompat
 import com.seaflow.shared.protocol.MediaAction
 import com.seaflow.shared.protocol.TvAppInfo
+import com.seaflow.shared.protocol.TvCapabilities
 import com.seaflow.shared.protocol.VolumeAction
 import com.seaflow.shared.voice.VoiceCommandParser
+import java.net.URLEncoder
 
-/** Result of executing a real action on the Android TV. */
+/** Honest result of executing a real command on Android TV. */
 data class TvCommandResult(
     val ok: Boolean,
     val action: String,
@@ -23,13 +28,35 @@ data class TvCommandResult(
 )
 
 /**
- * Executes authenticated commands directly on Android TV using public Android APIs
- * (PackageManager, AudioManager, Intents) plus optional user-enabled AccessibilityService.
+ * Executes authenticated commands directly on Android TV using real platform APIs:
+ * PackageManager, AudioManager, Search/View Intents, and optional AccessibilityService.
+ * Never fakes success when Android or the TV manufacturer restricts an action.
  */
 class TvCommandExecutor(context: Context) {
     private val appContext = context.applicationContext
     private val pm: PackageManager = appContext.packageManager
     private val audio: AudioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+    fun currentCapabilities(): TvCapabilities {
+        val a11y = SeaflowAccessibilityService.isEnabled
+        val overlay = Settings.canDrawOverlays(appContext)
+        val mic = ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        return TvCapabilities(
+            navigation = a11y,
+            back = a11y,
+            home = true,
+            volume = true,
+            media = true,
+            apps = true,
+            textInput = a11y,
+            channels = false, // Requires TV Input / HDMI-CEC / ATV Remote v2 channel keys
+            power = false,    // Restricted by Android TV OS to ATV Remote v2 / HDMI-CEC
+            overlayAllowed = overlay,
+            accessibilityEnabled = a11y,
+            micPermission = mic
+        )
+    }
 
     @Suppress("DEPRECATION")
     fun listInstalledApps(): List<TvAppInfo> {
@@ -68,7 +95,7 @@ class TvCommandExecutor(context: Context) {
             return startActivitySafe(directIntent, "Launched $query")
         }
 
-        // 2. Fuzzy match against installed TV apps
+        // 2. Match against actually installed TV apps
         val normalized = query.lowercase()
         val apps = listInstalledApps()
         val matched = apps.firstOrNull { it.label.equals(query, ignoreCase = true) }
@@ -83,12 +110,12 @@ class TvCommandExecutor(context: Context) {
             }
         }
 
-        // 3. Fallback URL / deep link
+        // 3. Fallback URL only if caller explicitly supplied one
         if (!fallbackUrl.isNullOrBlank()) {
             return launchUrl(fallbackUrl)
         }
 
-        return TvCommandResult(false, "Launch app", "Could not find an installed TV app matching '$query'.")
+        return TvCommandResult(false, "Launch app", "No installed TV app matches '$query'.")
     }
 
     fun launchUrl(rawUrl: String): TvCommandResult {
@@ -96,8 +123,20 @@ class TvCommandExecutor(context: Context) {
         if (!(url.startsWith("https://") || url.startsWith("http://") || url.startsWith("intent://"))) {
             return TvCommandResult(false, "Open link", "Only http, https, or intent links are allowed.")
         }
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-        return startActivitySafe(intent, "Opened $url")
+        return startActivitySafe(Intent(Intent.ACTION_VIEW, Uri.parse(url)), "Opened $url")
+    }
+
+    fun search(query: String): TvCommandResult {
+        val clean = query.trim()
+        if (clean.isEmpty()) return TvCommandResult(false, "Search", "Search query is empty.")
+        val searchIntent = Intent(Intent.ACTION_SEARCH).apply {
+            putExtra(SearchManager.QUERY, clean)
+        }
+        if (searchIntent.resolveActivity(pm) != null) {
+            return startActivitySafe(searchIntent, "Searching TV for '$clean'")
+        }
+        val webSearch = "https://www.google.com/search?q=" + URLEncoder.encode(clean, "UTF-8")
+        return launchUrl(webSearch)
     }
 
     fun adjustVolume(action: VolumeAction, levelPercent: Int? = null): TvCommandResult {
@@ -130,7 +169,7 @@ class TvCommandExecutor(context: Context) {
                 }
             }
         } catch (error: Exception) {
-            TvCommandResult(false, "Volume", error.localizedMessage ?: "Audio control blocked by system.")
+            TvCommandResult(false, "Volume", error.localizedMessage ?: "Audio control restricted by TV.")
         }
     }
 
@@ -149,7 +188,7 @@ class TvCommandExecutor(context: Context) {
             val now = SystemClock.uptimeMillis()
             audio.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
             audio.dispatchMediaKeyEvent(KeyEvent(now, now + 10, KeyEvent.ACTION_UP, keyCode, 0))
-            TvCommandResult(true, action.name.replace('_', ' '), "Dispatched media key")
+            TvCommandResult(true, action.name.replace('_', ' '), "Sent ${action.name.replace('_', ' ').lowercase()} key")
         } catch (error: Exception) {
             TvCommandResult(false, action.name, error.localizedMessage ?: "Media key dispatch failed.")
         }
@@ -175,7 +214,7 @@ class TvCommandExecutor(context: Context) {
                     TvCommandResult(
                         false,
                         "Back",
-                        "Enable 'SEA FLOW TV Navigation' in Accessibility settings or connect Android TV Remote v2 for Back."
+                        "Unsupported without Accessibility enabled on TV or Android TV Remote v2."
                     )
                 }
             }
@@ -185,21 +224,28 @@ class TvCommandExecutor(context: Context) {
             VoiceCommandParser.KEY_DPAD_RIGHT -> moveDpad(View.FOCUS_RIGHT, "Right")
             VoiceCommandParser.KEY_DPAD_CENTER -> {
                 if (a11y != null && a11y.clickFocused()) {
-                    TvCommandResult(true, "Select", "Clicked focused item")
+                    TvCommandResult(true, "Select", "Selected focused item")
                 } else {
                     TvCommandResult(
                         false,
                         "Select",
-                        "Enable 'SEA FLOW TV Navigation' in Accessibility settings or use Android TV Remote v2 for Select."
+                        "Enable 'SEA FLOW TV Navigation' in TV Accessibility settings or pair Android TV Remote v2."
                     )
                 }
             }
             VoiceCommandParser.KEY_MENU -> {
                 if (a11y != null && a11y.performRecents()) {
-                    TvCommandResult(true, "Menu", "Opened recents/menu")
+                    TvCommandResult(true, "Menu", "Opened recents")
                 } else {
-                    TvCommandResult(false, "Menu", "Menu requires Accessibility helper or Android TV Remote v2.")
+                    TvCommandResult(false, "Menu", "Menu requires TV Accessibility or Android TV Remote v2.")
                 }
+            }
+            VoiceCommandParser.KEY_CHANNEL_UP, VoiceCommandParser.KEY_CHANNEL_DOWN -> {
+                TvCommandResult(
+                    false,
+                    if (keyCode == VoiceCommandParser.KEY_CHANNEL_UP) "Channel +" else "Channel −",
+                    "Channel tuning requires Android TV Remote v2 or a live TV tuner app."
+                )
             }
             VoiceCommandParser.KEY_SETTINGS -> startActivitySafe(Intent(Settings.ACTION_SETTINGS), "Opened TV Settings")
             VoiceCommandParser.KEY_VOLUME_UP -> adjustVolume(VolumeAction.UP)
@@ -209,9 +255,9 @@ class TvCommandExecutor(context: Context) {
             VoiceCommandParser.KEY_TV_POWER -> TvCommandResult(
                 false,
                 "Power",
-                "Power off is restricted to Android TV Remote v2 or HDMI-CEC on most TVs."
+                "Power control is restricted to Android TV Remote v2 or HDMI-CEC."
             )
-            else -> TvCommandResult(false, "Key $keyCode", "Key requires Android TV Remote v2 channel.")
+            else -> TvCommandResult(false, "Key $keyCode", "Not supported via companion channel.")
         }
     }
 
@@ -219,13 +265,13 @@ class TvCommandExecutor(context: Context) {
         val a11y = SeaflowAccessibilityService.instance
             ?: return TvCommandResult(
                 false,
-                "Text entry",
-                "Enable 'SEA FLOW TV Navigation' in Accessibility settings or use Android TV Remote v2 to type text."
+                "Text input",
+                "Enable 'SEA FLOW TV Navigation' in TV Accessibility settings or pair Android TV Remote v2."
             )
         return if (a11y.setFocusedText(text)) {
-            TvCommandResult(true, "Text entry", "Entered text on TV")
+            TvCommandResult(true, "Text input", "Typed text on TV")
         } else {
-            TvCommandResult(false, "Text entry", "No editable field is currently focused on TV.")
+            TvCommandResult(false, "Text input", "Focus an editable text field on the TV first.")
         }
     }
 
@@ -234,20 +280,23 @@ class TvCommandExecutor(context: Context) {
             ?: return TvCommandResult(
                 false,
                 label,
-                "Enable 'SEA FLOW TV Navigation' in Accessibility settings or use Android TV Remote v2 for D-pad."
+                "Enable 'SEA FLOW TV Navigation' in TV Accessibility settings or pair Android TV Remote v2."
             )
         return if (a11y.moveFocus(direction)) {
             TvCommandResult(true, label, "Moved focus $label")
         } else {
-            TvCommandResult(false, label, "No focusable view in direction $label.")
+            TvCommandResult(false, label, "No focusable item in direction $label.")
         }
     }
 
     private fun startActivitySafe(intent: Intent, successLabel: String): TvCommandResult = try {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         appContext.startActivity(intent)
-        TvCommandResult(true, successLabel, successLabel)
+        val balHint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !Settings.canDrawOverlays(appContext)) {
+            " (grant Overlay on TV if background launch is blocked)"
+        } else ""
+        TvCommandResult(true, successLabel, "$successLabel$balHint")
     } catch (error: Exception) {
-        TvCommandResult(false, successLabel, error.localizedMessage ?: "Activity launch failed.")
+        TvCommandResult(false, successLabel, error.localizedMessage ?: "Launch failed on TV.")
     }
 }

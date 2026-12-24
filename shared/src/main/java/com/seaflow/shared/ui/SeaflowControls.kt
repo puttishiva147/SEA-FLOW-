@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -55,54 +54,50 @@ import com.seaflow.shared.protocol.AssistantState
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** Animated deep-ocean ambient background shared by Mobile and TV. */
+/** Clean architectural white/porcelain background with ultra-subtle ambient teal/coral light. */
 @Composable
 fun OceanBackground(
     modifier: Modifier = Modifier,
     activeGlow: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val transition = rememberInfiniteTransition(label = "ocean_bg")
+    val transition = rememberInfiniteTransition(label = "surface_ambient")
     val drift by transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(9000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "ocean_drift"
+        animationSpec = infiniteRepeatable(tween(11000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "ambient_drift"
     )
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(SeaflowColors.DeepNavy)
+            .background(SeaflowColors.Background)
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            val glowAlpha = if (activeGlow) 0.24f else 0.14f
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(SeaflowColors.Cyan.copy(alpha = glowAlpha), Color.Transparent),
-                    center = Offset(w * (0.20f + drift * 0.25f), h * (0.14f + drift * 0.08f)),
-                    radius = w * 0.72f
+                    colors = listOf(
+                        SeaflowColors.Teal.copy(alpha = if (activeGlow) 0.08f else 0.045f),
+                        Color.Transparent
+                    ),
+                    center = Offset(w * (0.12f + drift * 0.18f), h * (0.06f + drift * 0.05f)),
+                    radius = w * 0.65f
                 ),
-                center = Offset(w * (0.20f + drift * 0.25f), h * (0.14f + drift * 0.08f)),
-                radius = w * 0.72f
+                center = Offset(w * (0.12f + drift * 0.18f), h * (0.06f + drift * 0.05f)),
+                radius = w * 0.65f
             )
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(SeaflowColors.WaveBlue.copy(alpha = 0.16f), Color.Transparent),
-                    center = Offset(w * (0.85f - drift * 0.22f), h * (0.78f - drift * 0.10f)),
-                    radius = w * 0.68f
-                ),
-                center = Offset(w * (0.85f - drift * 0.22f), h * (0.78f - drift * 0.10f)),
-                radius = w * 0.68f
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(SeaflowColors.Aqua.copy(alpha = if (activeGlow) 0.18f else 0.08f), Color.Transparent),
-                    center = Offset(w * 0.5f, h * 0.45f),
+                    colors = listOf(
+                        SeaflowColors.Coral.copy(alpha = if (activeGlow) 0.055f else 0.03f),
+                        Color.Transparent
+                    ),
+                    center = Offset(w * (0.92f - drift * 0.15f), h * (0.85f - drift * 0.06f)),
                     radius = w * 0.55f
                 ),
-                center = Offset(w * 0.5f, h * 0.45f),
+                center = Offset(w * (0.92f - drift * 0.15f), h * (0.85f - drift * 0.06f)),
                 radius = w * 0.55f
             )
         }
@@ -110,41 +105,30 @@ fun OceanBackground(
     }
 }
 
-/** Translucent glass container with subtle cyan rim. */
+/** Crisp elevated white product card with subtle border & depth. */
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
-    borderColor: Color = SeaflowColors.GlassBorder,
-    cornerRadius: Dp = 22.dp,
+    borderColor: Color = SeaflowColors.Border,
+    cornerRadius: Dp = 20.dp,
+    elevation: Dp = 2.dp,
     contentPadding: PaddingValues = PaddingValues(16.dp),
     content: @Composable BoxScope.() -> Unit
 ) {
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(cornerRadius),
-        color = Color.Transparent,
+        color = SeaflowColors.Surface,
+        shadowElevation = elevation,
         border = BorderStroke(1.dp, borderColor)
     ) {
-        Box(
-            modifier = Modifier
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            Color(0xB811314B),
-                            Color(0xA60B2135),
-                            Color(0xC2071828)
-                        )
-                    )
-                )
-                .padding(contentPadding),
-            content = content
-        )
+        Box(modifier = Modifier.padding(contentPadding), content = content)
     }
 }
 
 /**
- * Spring-animated tactile button with haptic feedback AND crisp D-pad focus
- * scaling + luminous border (feels amazing on both Phone touch & Android TV remote!).
+ * Tactile consumer-electronics button with spring press scale, haptics,
+ * AND high-contrast D-pad focus elevation + teal outline on Android TV.
  */
 @Composable
 fun TactileButton(
@@ -152,11 +136,11 @@ fun TactileButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    accent: Color = SeaflowColors.Cyan,
+    accent: Color = SeaflowColors.Charcoal,
     filled: Boolean = true,
     haptics: SeaflowHaptics? = null,
-    cornerRadius: Dp = 16.dp,
-    minHeight: Dp = 46.dp,
+    cornerRadius: Dp = 14.dp,
+    minHeight: Dp = 44.dp,
     fontSizeSp: Float = 14f,
     subtitle: String? = null
 ) {
@@ -167,43 +151,37 @@ fun TactileButton(
     val scale by animateFloatAsState(
         targetValue = when {
             !enabled -> 1f
-            pressed -> 0.93f
-            focused -> 1.05f
+            pressed -> 0.94f
+            focused -> 1.045f
             else -> 1f
         },
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "btn_scale"
     )
-    val borderWidth by animateDpAsState(
-        targetValue = if (focused) 2.5.dp else 1.dp,
-        label = "btn_border_w"
-    )
+    val borderWidth by animateDpAsState(targetValue = if (focused) 2.5.dp else 1.dp, label = "btn_bw")
+    val elevation by animateDpAsState(targetValue = if (focused) 6.dp else if (filled) 2.dp else 0.dp, label = "btn_el")
+
     val bgColor by animateColorAsState(
         targetValue = when {
-            !enabled -> Color(0x441B2B3C)
+            !enabled -> SeaflowColors.SurfaceSubtle
             filled && pressed -> accent.copy(alpha = 0.85f)
-            filled && focused -> accent
-            filled -> accent.copy(alpha = 0.92f)
-            focused -> accent.copy(alpha = 0.24f)
-            pressed -> accent.copy(alpha = 0.30f)
-            else -> Color(0x990D243A)
+            filled -> accent
+            focused -> accent.copy(alpha = 0.12f)
+            pressed -> accent.copy(alpha = 0.14f)
+            else -> SeaflowColors.Surface
         },
         label = "btn_bg"
     )
     val contentColor = when {
-        !enabled -> SeaflowColors.TextDim
-        filled -> SeaflowColors.DeepNavy
-        focused -> SeaflowColors.TextPrimary
-        else -> SeaflowColors.TextPrimary
+        !enabled -> SeaflowColors.SubtleText
+        filled -> Color.White
+        else -> accent
     }
     val borderColor = when {
-        !enabled -> Color(0x33405568)
-        focused -> SeaflowColors.AquaSoft
-        filled -> accent.copy(alpha = 0.9f)
-        else -> accent.copy(alpha = 0.45f)
+        !enabled -> SeaflowColors.Border
+        focused -> SeaflowColors.Teal
+        filled -> accent
+        else -> SeaflowColors.BorderStrong
     }
 
     Surface(
@@ -221,11 +199,11 @@ fun TactileButton(
             ),
         shape = RoundedCornerShape(cornerRadius),
         color = bgColor,
+        shadowElevation = elevation,
         border = BorderStroke(borderWidth, borderColor)
     ) {
         Column(
-            modifier = Modifier
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -248,7 +226,7 @@ fun TactileButton(
     }
 }
 
-/** Hero animated Push-to-Talk Voice Orb with sonar rings, orbital processing arcs & haptics. */
+/** Minimalist studio Push-to-Talk Voice Orb (Charcoal standby, Coral active mic, Teal speaking). */
 @Composable
 fun VoiceOrbButton(
     state: AssistantState,
@@ -256,13 +234,13 @@ fun VoiceOrbButton(
     wakeModeOn: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    size: Dp = 116.dp,
+    size: Dp = 104.dp,
     haptics: SeaflowHaptics? = null
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
+    val src = remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.90f else if (state == AssistantState.LISTENING) 1.06f else 1f,
+        targetValue = if (pressed) 0.91f else if (state == AssistantState.LISTENING) 1.05f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "orb_scale"
     )
@@ -271,7 +249,7 @@ fun VoiceOrbButton(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            tween(if (state.isActiveOverlayState) 950 else 2200, easing = FastOutSlowInEasing),
+            tween(if (state.isActiveOverlayState) 900 else 2200, easing = FastOutSlowInEasing),
             RepeatMode.Restart
         ),
         label = "orb_pulse"
@@ -279,24 +257,24 @@ fun VoiceOrbButton(
     val spin by transition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart),
         label = "orb_spin"
     )
 
     val coreColor = when (state) {
-        AssistantState.LISTENING, AssistantState.WAKE -> SeaflowColors.Aqua
-        AssistantState.PROCESSING -> SeaflowColors.WaveBlue
-        AssistantState.SPEAKING -> SeaflowColors.Cyan
-        AssistantState.ERROR -> SeaflowColors.Error
-        AssistantState.STANDBY -> if (wakeModeOn) SeaflowColors.Aqua else SeaflowColors.Cyan
+        AssistantState.LISTENING, AssistantState.WAKE -> SeaflowColors.Coral
+        AssistantState.PROCESSING -> SeaflowColors.Amber
+        AssistantState.SPEAKING -> SeaflowColors.Teal
+        AssistantState.ERROR -> SeaflowColors.Coral
+        AssistantState.STANDBY -> if (wakeModeOn) SeaflowColors.Teal else SeaflowColors.Charcoal
     }
 
     Box(
         modifier = modifier
-            .size(size + 36.dp)
+            .size(size + 40.dp)
             .scale(scale)
             .clickable(
-                interactionSource = interactionSource,
+                interactionSource = src,
                 indication = null,
                 onClick = {
                     haptics?.listeningStart()
@@ -310,11 +288,10 @@ fun VoiceOrbButton(
             val baseR = size.toPx() / 2f
             val levelBoost = audioLevel.coerceIn(0f, 1f) * 14f
 
-            // Expanding sonar ring
             if (state.isActiveOverlayState || wakeModeOn) {
-                val r1 = baseR + pulse * (if (state.isActiveOverlayState) 30f else 18f) + levelBoost
+                val r1 = baseR + pulse * (if (state.isActiveOverlayState) 30f else 16f) + levelBoost
                 drawCircle(
-                    color = coreColor.copy(alpha = (1f - pulse) * 0.55f),
+                    color = coreColor.copy(alpha = (1f - pulse) * 0.42f),
                     radius = r1,
                     center = c,
                     style = Stroke(width = 3f)
@@ -322,7 +299,7 @@ fun VoiceOrbButton(
             }
             if (state == AssistantState.PROCESSING) {
                 drawArc(
-                    color = SeaflowColors.AquaSoft,
+                    color = SeaflowColors.Teal,
                     startAngle = spin,
                     sweepAngle = 110f,
                     useCenter = false,
@@ -331,62 +308,40 @@ fun VoiceOrbButton(
                     style = Stroke(width = 5f, cap = StrokeCap.Round)
                 )
             }
-            // Outer glow
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(coreColor.copy(alpha = 0.42f), Color.Transparent),
-                    center = c,
-                    radius = baseR + 24f + levelBoost
-                ),
-                radius = baseR + 24f + levelBoost,
-                center = c
-            )
-            // Core orb
-            drawCircle(
-                brush = Brush.linearGradient(
-                    colors = listOf(SeaflowColors.AquaSoft, coreColor, Color(0xFF0A6D8C)),
-                    start = Offset(c.x - baseR, c.y - baseR),
-                    end = Offset(c.x + baseR, c.y + baseR)
-                ),
-                radius = baseR,
-                center = c
-            )
-            drawCircle(
-                color = Color(0xAAFFFFFF),
-                radius = baseR,
-                center = c,
-                style = Stroke(width = 2f)
-            )
+            drawCircle(color = coreColor.copy(alpha = 0.10f), radius = baseR + 12f + levelBoost, center = c)
+            drawCircle(color = coreColor, radius = baseR, center = c)
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 text = when (state) {
-                    AssistantState.LISTENING, AssistantState.WAKE -> "🎙"
+                    AssistantState.LISTENING, AssistantState.WAKE -> "●"
                     AssistantState.PROCESSING -> "◌"
-                    AssistantState.SPEAKING -> "♪"
+                    AssistantState.SPEAKING -> "≈"
                     AssistantState.ERROR -> "!"
-                    AssistantState.STANDBY -> "🎙"
+                    AssistantState.STANDBY -> "◎"
                 },
-                fontSize = 30.sp,
-                color = SeaflowColors.DeepNavy
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
             )
             Text(
                 text = when (state) {
                     AssistantState.LISTENING, AssistantState.WAKE -> "LISTENING"
-                    AssistantState.PROCESSING -> "THINKING"
+                    AssistantState.PROCESSING -> "SENDING"
                     AssistantState.SPEAKING -> "SPEAKING"
                     AssistantState.ERROR -> "RETRY"
-                    AssistantState.STANDBY -> "TAP TO SPEAK"
+                    AssistantState.STANDBY -> "SPEAK"
                 },
                 fontSize = 10.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = SeaflowColors.DeepNavy
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp,
+                color = Color.White
             )
         }
     }
 }
 
-/** Tactile circular D-Pad remote wheel with glowing center OK button and haptics. */
+/** Precision white porcelain D-Pad wheel with tactile Charcoal OK button & haptics. */
 @Composable
 fun CircularDpad(
     onUp: () -> Unit,
@@ -394,76 +349,76 @@ fun CircularDpad(
     onLeft: () -> Unit,
     onRight: () -> Unit,
     onOk: () -> Unit,
+    enabled: Boolean = true,
     haptics: SeaflowHaptics? = null,
     modifier: Modifier = Modifier
 ) {
-    val wheelSize = 216.dp
-    Box(
-        modifier = modifier
-            .size(wheelSize)
-            .clip(CircleShape)
-            .background(
-                Brush.radialGradient(
-                    listOf(Color(0xFF173D5C), Color(0xFF0C2338), Color(0xFF071626))
-                )
-            ),
-        contentAlignment = Alignment.Center
+    val wheelSize = 224.dp
+    Surface(
+        modifier = modifier.size(wheelSize),
+        shape = CircleShape,
+        color = SeaflowColors.Surface,
+        shadowElevation = 6.dp,
+        border = BorderStroke(1.dp, SeaflowColors.Border)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawCircle(
-                color = SeaflowColors.Cyan.copy(alpha = 0.40f),
-                style = Stroke(width = 2.5f)
-            )
-            // Subtle directional divider ticks
-            val rIn = size.minDimension * 0.28f
-            val rOut = size.minDimension * 0.46f
-            listOf(45.0, 135.0, 225.0, 315.0).forEach { deg ->
-                val rad = Math.toRadians(deg)
-                drawLine(
-                    color = SeaflowColors.AquaSoft.copy(alpha = 0.16f),
-                    start = Offset(center.x + cos(rad).toFloat() * rIn, center.y + sin(rad).toFloat() * rIn),
-                    end = Offset(center.x + cos(rad).toFloat() * rOut, center.y + sin(rad).toFloat() * rOut),
-                    strokeWidth = 2f
+        Box(contentAlignment = Alignment.Center) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawCircle(
+                    color = SeaflowColors.SurfaceSubtle,
+                    radius = size.minDimension * 0.44f,
+                    style = Stroke(width = 1.5f)
                 )
+                val rIn = size.minDimension * 0.25f
+                val rOut = size.minDimension * 0.46f
+                listOf(45.0, 135.0, 225.0, 315.0).forEach { deg ->
+                    val rad = Math.toRadians(deg)
+                    drawLine(
+                        color = SeaflowColors.Border,
+                        start = Offset(center.x + cos(rad).toFloat() * rIn, center.y + sin(rad).toFloat() * rIn),
+                        end = Offset(center.x + cos(rad).toFloat() * rOut, center.y + sin(rad).toFloat() * rOut),
+                        strokeWidth = 2f
+                    )
+                }
             }
-        }
-        DpadSegment("▲", Modifier.align(Alignment.TopCenter).padding(top = 14.dp), haptics, onUp)
-        DpadSegment("▼", Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp), haptics, onDown)
-        DpadSegment("◀", Modifier.align(Alignment.CenterStart).padding(start = 16.dp), haptics, onLeft)
-        DpadSegment("▶", Modifier.align(Alignment.CenterEnd).padding(end = 16.dp), haptics, onRight)
+            DpadSegment("▲", Modifier.align(Alignment.TopCenter).padding(top = 14.dp), enabled, haptics, onUp)
+            DpadSegment("▼", Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp), enabled, haptics, onDown)
+            DpadSegment("◀", Modifier.align(Alignment.CenterStart).padding(start = 16.dp), enabled, haptics, onLeft)
+            DpadSegment("▶", Modifier.align(Alignment.CenterEnd).padding(end = 16.dp), enabled, haptics, onRight)
 
-        // Glowing center OK button
-        val okSource = remember { MutableInteractionSource() }
-        val okPressed by okSource.collectIsPressedAsState()
-        val okScale by animateFloatAsState(
-            targetValue = if (okPressed) 0.88f else 1f,
-            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-            label = "ok_scale"
-        )
-        Surface(
-            modifier = Modifier
-                .size(74.dp)
-                .scale(okScale)
-                .clip(CircleShape)
-                .clickable(
-                    interactionSource = okSource,
-                    indication = null,
-                    onClick = {
-                        haptics?.heavy()
-                        onOk()
-                    }
-                ),
-            shape = CircleShape,
-            color = if (okPressed) SeaflowColors.Aqua else SeaflowColors.Cyan,
-            border = BorderStroke(2.dp, SeaflowColors.AquaSoft)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(
-                    "OK",
-                    color = SeaflowColors.DeepNavy,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 18.sp
-                )
+            val okSource = remember { MutableInteractionSource() }
+            val okPressed by okSource.collectIsPressedAsState()
+            val okScale by animateFloatAsState(
+                targetValue = if (okPressed && enabled) 0.90f else 1f,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                label = "ok_scale"
+            )
+            Surface(
+                modifier = Modifier
+                    .size(78.dp)
+                    .scale(okScale)
+                    .clip(CircleShape)
+                    .clickable(
+                        enabled = enabled,
+                        interactionSource = okSource,
+                        indication = null,
+                        onClick = {
+                            haptics?.heavy()
+                            onOk()
+                        }
+                    ),
+                shape = CircleShape,
+                color = if (!enabled) SeaflowColors.SurfaceSubtle else if (okPressed) SeaflowColors.Teal else SeaflowColors.Charcoal,
+                shadowElevation = if (enabled) 4.dp else 0.dp
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        "OK",
+                        color = if (enabled) Color.White else SeaflowColors.SubtleText,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        letterSpacing = 1.sp
+                    )
+                }
             }
         }
     }
@@ -473,23 +428,25 @@ fun CircularDpad(
 private fun DpadSegment(
     symbol: String,
     modifier: Modifier,
+    enabled: Boolean,
     haptics: SeaflowHaptics?,
     onClick: () -> Unit
 ) {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.82f else 1f,
+        targetValue = if (pressed && enabled) 0.84f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "dpad_scale"
     )
     Box(
         modifier = modifier
-            .size(54.dp)
+            .size(56.dp)
             .scale(scale)
             .clip(CircleShape)
-            .background(if (pressed) SeaflowColors.Cyan.copy(alpha = 0.30f) else Color.Transparent)
+            .background(if (pressed && enabled) SeaflowColors.TealSoft else Color.Transparent)
             .clickable(
+                enabled = enabled,
                 interactionSource = src,
                 indication = null,
                 onClick = {
@@ -501,14 +458,14 @@ private fun DpadSegment(
     ) {
         Text(
             text = symbol,
-            color = if (pressed) SeaflowColors.AquaSoft else SeaflowColors.TextPrimary,
-            fontSize = 20.sp,
+            color = if (!enabled) SeaflowColors.SubtleText else if (pressed) SeaflowColors.Teal else SeaflowColors.Charcoal,
+            fontSize = 18.sp,
             fontWeight = FontWeight.Bold
         )
     }
 }
 
-/** Crisp pill indicator showing real live connection / ping / error state. */
+/** Crisp status pill indicator for real connection, ping, and capability states. */
 @Composable
 fun ConnectionPill(
     label: String,
@@ -518,8 +475,8 @@ fun ConnectionPill(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(999.dp),
-        color = color.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.55f))
+        color = color.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.32f))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),

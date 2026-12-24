@@ -122,6 +122,57 @@ data class AudioEffectsStatus(
     }
 }
 
+/** Real runtime capabilities reported by the connected Android TV device. */
+data class TvCapabilities(
+    val navigation: Boolean = false,
+    val back: Boolean = false,
+    val home: Boolean = true,
+    val volume: Boolean = true,
+    val media: Boolean = true,
+    val apps: Boolean = true,
+    val textInput: Boolean = false,
+    val channels: Boolean = false,
+    val power: Boolean = false,
+    val overlayAllowed: Boolean = false,
+    val accessibilityEnabled: Boolean = false,
+    val micPermission: Boolean = false
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("nav", navigation)
+        .put("back", back)
+        .put("home", home)
+        .put("vol", volume)
+        .put("media", media)
+        .put("apps", apps)
+        .put("text", textInput)
+        .put("ch", channels)
+        .put("power", power)
+        .put("overlay", overlayAllowed)
+        .put("a11y", accessibilityEnabled)
+        .put("mic", micPermission)
+
+    companion object {
+        fun fromJson(obj: JSONObject?): TvCapabilities = if (obj == null) {
+            TvCapabilities()
+        } else {
+            TvCapabilities(
+                navigation = obj.optBoolean("nav", false),
+                back = obj.optBoolean("back", false),
+                home = obj.optBoolean("home", true),
+                volume = obj.optBoolean("vol", true),
+                media = obj.optBoolean("media", true),
+                apps = obj.optBoolean("apps", true),
+                textInput = obj.optBoolean("text", false),
+                channels = obj.optBoolean("ch", false),
+                power = obj.optBoolean("power", false),
+                overlayAllowed = obj.optBoolean("overlay", false),
+                accessibilityEnabled = obj.optBoolean("a11y", false),
+                micPermission = obj.optBoolean("mic", false)
+            )
+        }
+    }
+}
+
 data class PairingQrPayload(
     val version: Int = CompanionConstants.PROTOCOL_VERSION,
     val host: String,

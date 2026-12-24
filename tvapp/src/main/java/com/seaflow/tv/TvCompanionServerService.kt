@@ -169,7 +169,9 @@ class TvCompanionServerService : Service() {
         sessionManager = PairingSessionManager(
             deviceId = identity.deviceId,
             deviceName = identity.deviceName,
-            fingerprintSha256 = identity.fingerprintSha256
+            fingerprintSha256 = identity.fingerprintSha256,
+            clockMs = { android.os.SystemClock.elapsedRealtime() },
+            wallClockSeconds = { System.currentTimeMillis() / 1000L }
         )
         ttsPlayer = TtsAudioPlayer { amp ->
             _uiState.update { st ->
@@ -570,12 +572,14 @@ class TvCompanionServerService : Service() {
     }
 
     private fun sendInitialTvSnapshot(client: ClientSession) {
+        val caps = commandExecutor.currentCapabilities()
         val deviceInfo = CompanionMessage.of(CompanionConstants.MessageType.DEVICE_INFO) {
             put("deviceId", identity.deviceId)
             put("deviceName", identity.deviceName)
             put("model", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
-            put("accessibilityEnabled", SeaflowAccessibilityService.isEnabled)
-            put("tvMicAvailable", ContextCompat.checkSelfPermission(this@TvCompanionServerService, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+            put("accessibilityEnabled", caps.accessibilityEnabled)
+            put("tvMicAvailable", caps.micPermission)
+            put("capabilities", caps.toJson())
             put("voiceProfile", _uiState.value.voiceProfileName)
         }
         client.sendControlSafe(deviceInfo)
@@ -687,32 +691,36 @@ class TvCompanionServerService : Service() {
                 val query = p.optString("app", p.optString("packageName", ""))
                 val fallback = p.optString("fallbackUrl", "").takeIf { it.isNotBlank() }
                 val result = commandExecutor.launchApp(query, fallback)
-                reportCommandResult(client, result)
+                reportCommandResult(client, result, p.optInt("cmdId", -1))
             }
             CompanionConstants.MessageType.CMD_LAUNCH_URL -> {
                 val result = commandExecutor.launchUrl(p.optString("url", ""))
-                reportCommandResult(client, result)
+                reportCommandResult(client, result, p.optInt("cmdId", -1))
+            }
+            CompanionConstants.MessageType.CMD_SEARCH -> {
+                val result = commandExecutor.search(p.optString("query", ""))
+                reportCommandResult(client, result, p.optInt("cmdId", -1))
             }
             CompanionConstants.MessageType.CMD_KEY -> {
                 val result = commandExecutor.pressKey(p.optInt("keyCode", -1))
-                reportCommandResult(client, result)
+                reportCommandResult(client, result, p.optInt("cmdId", -1))
             }
             CompanionConstants.MessageType.CMD_VOLUME -> {
                 val action = VolumeAction.fromString(p.optString("action"))
                 val level = if (p.has("level")) p.optInt("level") else null
                 val result = if (action != null) commandExecutor.adjustVolume(action, level)
                 else TvCommandResult(false, "Volume", "Unsupported volume action.")
-                reportCommandResult(client, result)
+                reportCommandResult(client, result, p.optInt("cmdId", -1))
             }
             CompanionConstants.MessageType.CMD_MEDIA -> {
                 val action = MediaAction.fromString(p.optString("action"))
                 val result = if (action != null) commandExecutor.mediaAction(action)
                 else TvCommandResult(false, "Media", "Unsupported media action.")
-                reportCommandResult(client, result)
+                reportCommandResult(client, result, p.optInt("cmdId", -1))
             }
             CompanionConstants.MessageType.CMD_TEXT -> {
                 val result = commandExecutor.typeText(p.optString("text", ""))
-                reportCommandResult(client, result)
+                reportCommandResult(client, result, p.optInt("cmdId", -1))
             }
             CompanionConstants.MessageType.MIC_SELECT -> {
                 val source = MicSource.fromString(p.optString("source"))
@@ -750,16 +758,17 @@ class TvCompanionServerService : Service() {
                 lastAction = "Voice self-test running"
             )
         }
-        recordEvent("🔊 Running voice test")
+        recordEvent("Voice self-test played")
         speakFallback(phrase)
     }
 
-    private fun reportCommandResult(client: ClientSession, result: TvCommandResult) {
+    private fun reportCommandResult(client: ClientSession, result: TvCommandResult, cmdId: Int = -1) {
         val prefix = if (result.ok) "✓" else "✗"
         recordEvent("$prefix ${result.action}: ${result.detail}")
         updateAssistantState { it.copy(lastAction = "$prefix ${result.detail}") }
         client.sendControlSafe(
             CompanionMessage.of(CompanionConstants.MessageType.ACTION_STATUS) {
+                if (cmdId >= 0) put("cmdId", cmdId)
                 put("ok", result.ok)
                 put("action", result.action)
                 put("detail", result.detail)
