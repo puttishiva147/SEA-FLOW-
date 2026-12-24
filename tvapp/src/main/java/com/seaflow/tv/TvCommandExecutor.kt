@@ -38,7 +38,7 @@ class TvCommandExecutor(context: Context) {
     private val audio: AudioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     fun currentCapabilities(): TvCapabilities {
-        val a11y = SeaflowAccessibilityService.isEnabled
+        val a11y = SeaflowAccessibilityService.isEnabledInSettings(appContext)
         val overlay = Settings.canDrawOverlays(appContext)
         val mic = ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED

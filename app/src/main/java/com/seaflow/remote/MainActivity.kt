@@ -103,19 +103,26 @@ private class TvDiscoveryController(
     private val main = Handler(Looper.getMainLooper())
     private val listeners = mutableListOf<NsdManager.DiscoveryListener>()
     private val found = linkedMapOf<String, TvCandidate>()
+    private val resolveQueue = ArrayDeque<Pair<NsdServiceInfo, TvCandidateType>>()
+    private var resolving = false
     private var multicastLock: WifiManager.MulticastLock? = null
     private var scanning = false
 
     private val scanTimeout = Runnable {
+        val count = synchronized(found) { found.size }
         finishScan(
-            if (found.isEmpty()) "No TVs found on Wi-Fi yet. Scan the TV QR code or enter its IP address."
-            else "Found ${found.size} TV service(s)."
+            if (count == 0) "No TVs found on Wi-Fi yet (some routers block mDNS). Scan the TV QR code or enter its IP below."
+            else "Found $count TV service(s)."
         )
     }
 
     fun start() {
         stop()
-        found.clear()
+        synchronized(found) { found.clear() }
+        synchronized(resolveQueue) {
+            resolveQueue.clear()
+            resolving = false
+        }
         publish("Scanning local Wi-Fi for SEA FLOW TV & Android TV…", true)
         try {
             multicastLock = wifi.createMulticastLock("seaflow-mdns").apply {
@@ -136,54 +143,98 @@ private class TvDiscoveryController(
             override fun onDiscoveryStarted(type: String) = Unit
 
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                runCatching {
-                    @Suppress("DEPRECATION")
-                    nsd.resolveService(serviceInfo, object : NsdManager.ResolveListener {
-                        override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) = Unit
-
-                        @Suppress("DEPRECATION")
-                        override fun onServiceResolved(info: NsdServiceInfo) {
-                            val address = info.host?.hostAddress ?: return
-                            val attrs = info.attributes
-                            val devId = attrs?.get("id")?.let { String(it, Charsets.UTF_8) }
-                            val fp = attrs?.get("fp")?.let { String(it, Charsets.UTF_8) }
-                            val item = TvCandidate(
-                                name = attrs?.get("name")?.let { String(it, Charsets.UTF_8) } ?: info.serviceName,
-                                host = address,
-                                port = info.port,
-                                service = info.serviceType,
-                                type = candidateType,
-                                deviceId = devId,
-                                fingerprintPrefix = fp
-                            )
-                            found["${candidateType.name}:$address:${info.port}"] = item
-                            if (candidateType == TvCandidateType.SEAFLOW_COMPANION) {
-                                main.post { onCompanionResolved(devId, fp, address, info.port) }
-                            }
-                            publish("Found ${found.size} TV service(s).", scanning)
-                        }
-                    })
-                }
+                enqueueResolve(serviceInfo, candidateType)
             }
 
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {
-                val key = found.entries.firstOrNull {
-                    it.value.name == serviceInfo.serviceName && it.value.type == candidateType
-                }?.key
-                if (key != null) found.remove(key)
-                publish("Found ${found.size} TV service(s).", scanning)
+                val count = synchronized(found) {
+                    val key = found.entries.firstOrNull {
+                        it.value.name == serviceInfo.serviceName && it.value.type == candidateType
+                    }?.key
+                    if (key != null) found.remove(key)
+                    found.size
+                }
+                publish("Found $count TV service(s).", scanning)
             }
 
             override fun onDiscoveryStopped(type: String) = Unit
-            override fun onStartDiscoveryFailed(type: String, errorCode: Int) = Unit
+            override fun onStartDiscoveryFailed(type: String, errorCode: Int) {
+                main.post { onUpdate("Discovery unavailable (code $errorCode) — use QR or IP.", snapshotFound(), scanning) }
+            }
             override fun onStopDiscoveryFailed(type: String, errorCode: Int) = Unit
         }
         listeners += listener
         runCatching { nsd.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listener) }
     }
 
+    // Android NsdManager only allows ONE resolveService() call in flight at a time.
+    private fun enqueueResolve(serviceInfo: NsdServiceInfo, candidateType: TvCandidateType) {
+        val shouldStart: Boolean
+        synchronized(resolveQueue) {
+            resolveQueue.addLast(serviceInfo to candidateType)
+            shouldStart = !resolving
+            if (shouldStart) resolving = true
+        }
+        if (shouldStart) processNextResolve()
+    }
+
+    private fun processNextResolve() {
+        val next = synchronized(resolveQueue) {
+            if (resolveQueue.isEmpty()) {
+                resolving = false
+                null
+            } else {
+                resolveQueue.removeFirst()
+            }
+        } ?: return
+
+        val (serviceInfo, candidateType) = next
+        runCatching {
+            @Suppress("DEPRECATION")
+            nsd.resolveService(serviceInfo, object : NsdManager.ResolveListener {
+                override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
+                    main.postDelayed({ processNextResolve() }, 120L)
+                }
+
+                @Suppress("DEPRECATION")
+                override fun onServiceResolved(info: NsdServiceInfo) {
+                    val address = info.host?.hostAddress
+                    if (!address.isNullOrBlank()) {
+                        val attrs = info.attributes
+                        val devId = attrs?.get("id")?.let { String(it, Charsets.UTF_8) }
+                        val fp = attrs?.get("fp")?.let { String(it, Charsets.UTF_8) }
+                        val item = TvCandidate(
+                            name = attrs?.get("name")?.let { String(it, Charsets.UTF_8) } ?: info.serviceName,
+                            host = address,
+                            port = info.port,
+                            service = info.serviceType,
+                            type = candidateType,
+                            deviceId = devId,
+                            fingerprintPrefix = fp
+                        )
+                        val count = synchronized(found) {
+                            found["${candidateType.name}:$address:${info.port}"] = item
+                            found.size
+                        }
+                        if (candidateType == TvCandidateType.SEAFLOW_COMPANION) {
+                            main.post { onCompanionResolved(devId, fp, address, info.port) }
+                        }
+                        publish("Found $count TV service(s).", scanning)
+                    }
+                    main.postDelayed({ processNextResolve() }, 60L)
+                }
+            })
+        }.onFailure {
+            main.postDelayed({ processNextResolve() }, 120L)
+        }
+    }
+
     fun stop() {
         main.removeCallbacks(scanTimeout)
+        synchronized(resolveQueue) {
+            resolveQueue.clear()
+            resolving = false
+        }
         listeners.toList().forEach { runCatching { nsd.stopServiceDiscovery(it) } }
         listeners.clear()
         scanning = false
@@ -200,8 +251,10 @@ private class TvDiscoveryController(
         multicastLock = null
     }
 
+    private fun snapshotFound(): List<TvCandidate> = synchronized(found) { found.values.toList() }
+
     private fun publish(message: String, active: Boolean) {
-        val snapshot = found.values.toList()
+        val snapshot = snapshotFound()
         main.post { onUpdate(message, snapshot, active) }
     }
 

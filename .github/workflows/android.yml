@@ -74,17 +74,20 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/feature/seaflow-ecosystem'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: seaflow-v0.6.0-preview
-          name: SEA FLOW v0.6.0 — Rebuilt Pairing, Real Remote, Brand & Clean White UI
+          tag_name: seaflow-v0.7.0-preview
+          name: SEA FLOW v0.7.0 — TLSv1.2 Fix, Real Voice Execution, Wi-Fi Discovery & TV Logo Fix
           body: |
-            Critical recovery rebuild from `feature/seaflow-ecosystem` (PR #5):
-            - **Fixed QR Pairing & Camera2 Scanner**: compact Base64url QR payloads + ISO 4-module quiet zone, multi-pass ZXing decoder (Hybrid, GlobalHistogram, 90° rotated, inverted), lifecycle-safe Camera2, proper aspect transform, safe stride extraction, torch toggle, tap-to-focus, invalid-QR re-scan unlock, monotonic TV expiry (immune to clock skew), and working manual IP + payload fallback.
-            - **Persistent Pairing & Auto-Reconnect**: closing/reopening app preserves paired TVs, auto-reconnects on launch, auto-updates DHCP IP via mDNS, and provides real Disconnect / Reconnect / Forget TV controls.
-            - **Real Functional Remote & Honest Feedback**: 4-tab Mobile layout (`Remote`, `Apps`, `Assistant`, `Status`), real `cmdId` acknowledgement from TV (no fake green checkmarks!), real installed TV app list with search filter, real TV Search intent, Channel controls, Keyboard text entry, and live `TvCapabilities` status matrix.
-            - **Clean White Consumer-Electronics UI & Official Corporate Logo**: redesigned scalable dual-ribbon vector brand mark + light/dark variants + clean white/porcelain/charcoal/teal/coral/amber design system across both Mobile and TV apps.
+            Targeted root-cause fixes on `feature/seaflow-ecosystem` (PR #5):
+            - **Fixed `Connection closed` Spam & TLS Handshake**: pinned mutual-TLS to `TLSv1.2` across Android TV & Phone (avoids Conscrypt `AndroidKeyStore` RSA-PSS TLSv1.3 handshake resets), flushed and delayed socket close after `PAIR_RESULT` so Phone reads acceptance reliably, stopped stray disconnects from overwriting `Connected` status, and stopped infinite reconnect spam on certificate mismatch.
+            - **Fixed Wi-Fi TV Discovery (`NsdManager`)**: serialized `resolveService()` calls via an `ArrayDeque` queue so Android never drops concurrent resolves with `FAILURE_ALREADY_ACTIVE`, with clear router/mDNS hint.
+            - **Fixed Voice Mic Repeating Instead of Executing**: fixed `SpeechRecognizer` cancel race condition (`recognitionEpoch`) that reset Push-to-Talk mode via async `onError(ERROR_CLIENT)`, added fuzzy matching against real installed TV apps (English + Hinglish), stopped parroting `"I heard..."`, resumed listening after wake-only prompt, and added a 1-tap coral `Speak` button right on the `Remote` tab.
+            - **Fixed Recurring TV Accessibility & Overlay Prompts**: checked `Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES` directly alongside live service instance, re-broadcast `DEVICE_INFO` live whenever permissions change, and replaced nagging `Enable` buttons with emerald `✓ Active` pills once granted.
+            - **Fixed TV Connected Card & Updated TV Launcher Logo/Banner**: hid the giant QR code card when a phone is already connected (with `Disconnect`, `Revoke`, and `Pair Another Phone (Show QR)` toggle), added safe-zone adaptive launcher icons (`mipmap-anydpi-v26`) for both apps, and redesigned the TV Leanback banner with the new corporate dual-ribbon mark, `SEA FLOW` wordmark, and coral `TV` badge.
 
-            - **`seaflow-mobile-debug.apk`** — SEA FLOW Mobile v0.6.0 (`com.seaflow.remote`)
-            - **`seaflow-tv-debug.apk`** — SEA FLOW TV v0.4.0 (`com.seaflow.tv`)
+            **Tip:** Uninstall the old **SEA FLOW TV** app once before installing v0.5.0 so Android TV immediately clears its cached old launcher icon/banner.
+
+            - **`seaflow-mobile-debug.apk`** — SEA FLOW Mobile v0.7.0 (`com.seaflow.remote`)
+            - **`seaflow-tv-debug.apk`** — SEA FLOW TV v0.5.0 (`com.seaflow.tv`)
           prerelease: true
           draft: false
           make_latest: false

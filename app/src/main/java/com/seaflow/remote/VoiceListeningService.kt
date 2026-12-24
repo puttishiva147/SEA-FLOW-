@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.io.File
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Foreground voice assistant service for SEA FLOW Mobile.
@@ -67,6 +68,10 @@ class VoiceListeningService : Service(), RecognitionListener {
     private var recognitionLanguage = "en-IN"
     private var preferOfflineRecognition = false
 
+    private val recognitionEpoch = AtomicInteger(0)
+    private var activeSessionEpoch = 0
+    private var activeSessionDirect = false
+
     private var utteranceStartedAt = 0L
     private var rmsTotal = 0f
     private var rmsSamples = 0
@@ -95,25 +100,30 @@ class VoiceListeningService : Service(), RecognitionListener {
                 wakeModeEnabled = false
                 directCommandOnce = false
                 _wakeMode.value = false
+                pauseRecognition()
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_PUSH_TO_TALK -> {
                 ensureFallbackRemote(intent)
                 if (!ensureRecognizer()) return START_NOT_STICKY
-                directCommandOnce = true
                 micMuted = false
                 updateSnapshot { it.copy(micMuted = false, partialTranscript = "") }
                 if (speaking) {
                     runCatching { speaker?.stop() }
                     speaking = false
                 }
-                if (listening) {
-                    pauseRecognition()
-                }
+                // Bump epoch before cancelling so any delayed onError(ERROR_CLIENT) from the old session is ignored.
+                pauseRecognition()
+                val targetEpoch = recognitionEpoch.get()
+                directCommandOnce = true
                 haptics.listeningStart()
                 syncState(AssistantState.WAKE)
-                mainHandler.postDelayed({ startRecognition() }, 80L)
+                mainHandler.postDelayed({
+                    if (targetEpoch == recognitionEpoch.get() && !speaking && !micMuted) {
+                        startRecognition(direct = true)
+                    }
+                }, 120L)
                 return START_STICKY
             }
             ACTION_START_WAKE_MODE -> {
@@ -125,7 +135,7 @@ class VoiceListeningService : Service(), RecognitionListener {
                 updateSnapshot { it.copy(micMuted = false) }
                 haptics.wake()
                 updateNotification("Listening for “Hey $nickname”")
-                if (!listening && !speaking) startRecognition()
+                if (!listening && !speaking) startRecognition(direct = false)
                 return START_STICKY
             }
             ACTION_STOP_WAKE_MODE -> {
@@ -174,7 +184,7 @@ class VoiceListeningService : Service(), RecognitionListener {
         if (!ensureRecognizer()) return START_NOT_STICKY
         wakeModeEnabled = true
         _wakeMode.value = true
-        if (!micMuted && !listening && !speaking) startRecognition()
+        if (!micMuted && !listening && !speaking) startRecognition(direct = false)
         return START_STICKY
     }
 
@@ -232,7 +242,7 @@ class VoiceListeningService : Service(), RecognitionListener {
                             } else {
                                 speaking = false
                                 syncState(AssistantState.STANDBY)
-                                if (wakeModeEnabled && !micMuted) scheduleRestart(400)
+                                if ((wakeModeEnabled || directCommandOnce) && !micMuted) scheduleRestart(400)
                             }
                         }
 
@@ -240,7 +250,7 @@ class VoiceListeningService : Service(), RecognitionListener {
                         override fun onError(id: String?) {
                             speaking = false
                             syncState(AssistantState.STANDBY)
-                            if (wakeModeEnabled && !micMuted) scheduleRestart(600)
+                            if ((wakeModeEnabled || directCommandOnce) && !micMuted) scheduleRestart(600)
                         }
                     })
                 }
@@ -260,11 +270,15 @@ class VoiceListeningService : Service(), RecognitionListener {
         runCatching { wavFile.delete() }
         speaking = false
         syncState(AssistantState.STANDBY)
-        if (wakeModeEnabled && !micMuted) scheduleRestart(450)
+        if ((wakeModeEnabled || directCommandOnce) && !micMuted) scheduleRestart(450)
     }
 
-    private fun startRecognition() {
+    private fun startRecognition(direct: Boolean = directCommandOnce) {
         if (listening || speaking || micMuted || recognizer == null) return
+        val epoch = recognitionEpoch.incrementAndGet()
+        activeSessionEpoch = epoch
+        activeSessionDirect = direct
+        directCommandOnce = direct
         val useOffline = preferOfflineRecognition && !offlineFallbackAttempted
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -272,7 +286,7 @@ class VoiceListeningService : Service(), RecognitionListener {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, recognitionLanguage)
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, useOffline)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 4)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
         }
         try {
@@ -280,30 +294,35 @@ class VoiceListeningService : Service(), RecognitionListener {
             recognizer?.startListening(intent)
             syncState(AssistantState.LISTENING)
         } catch (error: Exception) {
-            listening = false
-            haptics.error()
-            emit(ACTION_ERROR, error.localizedMessage ?: "Could not start listening.")
-            if (wakeModeEnabled) scheduleRestart(1000)
+            if (epoch == recognitionEpoch.get()) {
+                listening = false
+                haptics.error()
+                emit(ACTION_ERROR, error.localizedMessage ?: "Could not start listening.")
+                if (wakeModeEnabled) scheduleRestart(1000)
+            }
         }
     }
 
     private fun pauseRecognition() {
+        recognitionEpoch.incrementAndGet()
         listening = false
         runCatching { recognizer?.cancel() }
     }
 
     override fun onResults(results: Bundle?) {
+        if (activeSessionEpoch != recognitionEpoch.get()) return
         listening = false
         offlineFallbackAttempted = false
         val candidates = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
         val phrase = candidates.firstOrNull { !it.isNullOrBlank() }
-        val wasDirect = directCommandOnce
+        val wasDirect = activeSessionDirect || directCommandOnce
+        activeSessionDirect = false
         directCommandOnce = false
 
         if (phrase.isNullOrBlank()) {
             if (wasDirect) {
                 haptics.error()
-                updateSnapshot { it.copy(state = AssistantState.STANDBY, lastAction = "Didn't catch that — tap orb to try again.") }
+                updateSnapshot { it.copy(state = AssistantState.STANDBY, lastAction = "Didn't catch that — tap Speak to try again.") }
                 emit(ACTION_ERROR, "Didn't catch that — try again.")
             } else if (wakeModeEnabled && !speaking && !micMuted) {
                 syncState(AssistantState.STANDBY)
@@ -335,11 +354,13 @@ class VoiceListeningService : Service(), RecognitionListener {
         CompanionSessionHolder.companionClient?.syncMood(reading.mood, reading.label, reading.confidence)
         CompanionSessionHolder.companionClient?.syncFinalTranscript(phrase)
 
-        // In Push-to-Talk mode, execute ANY candidate matching a known command directly!
+        // In Push-to-Talk mode, execute ANY candidate matching a known command or installed TV app directly!
         val matchedCommand: String? = if (wasDirect) {
             candidates.firstNotNullOfOrNull { cand ->
                 val stripped = VoiceCommandParser.stripOptionalWakePhrase(cand, nickname)
-                if (VoiceCommandParser.parse(stripped) !is ParsedCommand.Unknown) stripped else null
+                if (VoiceCommandParser.parse(stripped) !is ParsedCommand.Unknown || matchInstalledTvApp(stripped) != null) {
+                    stripped
+                } else null
             } ?: VoiceCommandParser.stripOptionalWakePhrase(phrase, nickname)
         } else {
             candidates.firstNotNullOfOrNull { cand ->
@@ -348,7 +369,7 @@ class VoiceListeningService : Service(), RecognitionListener {
         }
 
         if (matchedCommand == null) {
-            val hint = "Heard “$phrase” — say “Hey $nickname” or tap the mic orb."
+            val hint = "Say “Hey $nickname …” or tap Speak."
             emit(ACTION_UNMAPPED, hint)
             updateSnapshot { it.copy(state = AssistantState.STANDBY, lastAction = hint) }
             if (wakeModeEnabled && !speaking && !micMuted) scheduleRestart(650)
@@ -530,13 +551,45 @@ class VoiceListeningService : Service(), RecognitionListener {
                 }
             }
             is ParsedCommand.Unknown -> {
-                haptics.error()
-                emit(ACTION_UNMAPPED, parsed.rawCommand)
-                finishWithReply(
-                    "I heard '${parsed.rawCommand}', but I'm not sure what action to take. Try 'open YouTube' or 'volume up'.",
-                    "Unknown: ${parsed.rawCommand}"
-                )
+                val matchedApp = matchInstalledTvApp(parsed.rawCommand)
+                if (matchedApp != null && companion != null) {
+                    companion.launchApp(matchedApp.packageName)
+                    haptics.success()
+                    finishWithReply("Opening ${matchedApp.label}.", "✓ Launching ${matchedApp.label}")
+                } else if (companion == null && (atv == null || !atv.isConnected())) {
+                    reportFailure("TV is offline — connect your TV first.")
+                } else {
+                    haptics.error()
+                    emit(ACTION_UNMAPPED, parsed.rawCommand)
+                    finishWithReply(
+                        "Try saying 'open YouTube', 'volume up', 'pause', or 'home'.",
+                        "Not matched: ${parsed.rawCommand}"
+                    )
+                }
             }
+        }
+    }
+
+    private fun matchInstalledTvApp(rawCommand: String): com.seaflow.shared.protocol.TvAppInfo? {
+        val apps = CompanionSessionHolder.companionClient?.state?.value?.installedApps.orEmpty()
+        if (apps.isEmpty()) return null
+        val cleaned = rawCommand.lowercase()
+            .replace(Regex("^(please\\s+|pls\\s+)?(open|launch|start|run|play|go to|switch to|kholo|chalao|dikhao|on)\\s+"), "")
+            .replace(Regex("\\s+(kholo|chalao|open karo|on karo|please|tv par|app)$"), "")
+            .replace(Regex("[^a-z0-9 ]"), " ")
+            .trim()
+            .replace(Regex("\\s+"), " ")
+        if (cleaned.length < 2) return null
+        val compact = cleaned.replace(" ", "")
+
+        return apps.firstOrNull { app ->
+            val label = app.label.lowercase().replace(Regex("[^a-z0-9]"), "")
+            label == compact
+        } ?: apps.firstOrNull { app ->
+            val label = app.label.lowercase().replace(Regex("[^a-z0-9 ]"), " ").trim()
+            val labelCompact = label.replace(" ", "")
+            labelCompact.contains(compact) || compact.contains(labelCompact) ||
+                app.packageName.lowercase().contains(compact)
         }
     }
 
@@ -598,8 +651,9 @@ class VoiceListeningService : Service(), RecognitionListener {
     }
 
     override fun onError(error: Int) {
+        if (activeSessionEpoch != recognitionEpoch.get()) return
         listening = false
-        val wasDirect = directCommandOnce
+        val wasDirect = activeSessionDirect || directCommandOnce
         if (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) {
             if (!offlineFallbackAttempted && preferOfflineRecognition) {
                 offlineFallbackAttempted = true
@@ -608,9 +662,10 @@ class VoiceListeningService : Service(), RecognitionListener {
             }
         }
         if (wasDirect) {
+            activeSessionDirect = false
             directCommandOnce = false
             val friendly = when (error) {
-                SpeechRecognizer.ERROR_NO_MATCH -> "No speech recognized — tap orb and speak clearly."
+                SpeechRecognizer.ERROR_NO_MATCH -> "No speech recognized — tap Speak and try again."
                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Timed out waiting for voice."
                 SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Network error during speech recognition."
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is required."
@@ -640,14 +695,14 @@ class VoiceListeningService : Service(), RecognitionListener {
     private fun scheduleRestart(delayMs: Long) {
         if (restarting || speaking || micMuted || (!wakeModeEnabled && !directCommandOnce)) return
         restarting = true
+        val targetDirect = directCommandOnce
         mainHandler.postDelayed({
             restarting = false
             if (listening) {
-                runCatching { recognizer?.cancel() }
-                listening = false
+                pauseRecognition()
             }
             if (recognizer != null && !speaking && !micMuted && (wakeModeEnabled || directCommandOnce)) {
-                startRecognition()
+                startRecognition(direct = targetDirect)
             }
         }, delayMs)
     }

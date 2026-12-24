@@ -1,9 +1,9 @@
 package com.seaflow.shared.protocol
 
 import android.content.Context
-import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.os.Build
 import java.math.BigInteger
 import java.net.Socket
 import java.security.KeyPairGenerator
@@ -19,19 +19,20 @@ import javax.net.ssl.KeyManager
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLEngine
+import javax.net.ssl.SSLServerSocket
+import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509ExtendedKeyManager
 import javax.net.ssl.X509TrustManager
 import javax.security.auth.x500.X500Principal
 
 /**
- * Forces JSSE/TLS to always present the exact requested AndroidKeyStore alias.
- * Fixes the critical bug where multiple RSA identities in AndroidKeyStore
- * (Android TV Remote v2 client vs SEA FLOW Companion identity) caused the
- * wrong certificate to be selected during mutual-TLS handshakes.
+ * Forces JSSE/TLS to always present the exact requested AndroidKeyStore alias,
+ * with safe fallback chain resolution across OEM Conscrypt implementations.
  */
 class SingleAliasX509KeyManager(
     private val delegate: X509ExtendedKeyManager,
-    private val forcedAlias: String
+    private val forcedAlias: String,
+    private val fallbackCert: X509Certificate? = null
 ) : X509ExtendedKeyManager() {
     override fun getClientAliases(keyType: String?, issuers: Array<out Principal>?): Array<String> =
         arrayOf(forcedAlias)
@@ -63,20 +64,47 @@ class SingleAliasX509KeyManager(
         engine: SSLEngine?
     ): String = forcedAlias
 
-    override fun getCertificateChain(alias: String?): Array<X509Certificate>? =
-        delegate.getCertificateChain(forcedAlias)
+    override fun getCertificateChain(alias: String?): Array<X509Certificate>? {
+        val chain = runCatching { delegate.getCertificateChain(forcedAlias) }.getOrNull()
+        if (!chain.isNullOrEmpty()) return chain
+        return fallbackCert?.let { arrayOf(it) }
+    }
 
     override fun getPrivateKey(alias: String?): PrivateKey? =
-        delegate.getPrivateKey(forcedAlias)
+        runCatching { delegate.getPrivateKey(forcedAlias) }.getOrNull()
 
     companion object {
         fun wrapForAlias(keyStore: KeyStore, alias: String): Array<KeyManager> {
+            val fallback = runCatching { keyStore.getCertificate(alias) as? X509Certificate }.getOrNull()
             val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
                 init(keyStore, null)
             }
             return kmf.keyManagers.map { km ->
-                if (km is X509ExtendedKeyManager) SingleAliasX509KeyManager(km, alias) else km
+                if (km is X509ExtendedKeyManager) SingleAliasX509KeyManager(km, alias, fallback) else km
             }.toTypedArray()
+        }
+
+        /**
+         * Configures mutual-TLS protocol reliably across Android phones and Android TV ROMs.
+         * Prefers TLSv1.2 to avoid Conscrypt's well-known AndroidKeyStore RSA-PSS TLSv1.3
+         * "SSLHandshakeException: Connection closed by peer" failures on many TV chipsets.
+         */
+        fun configureCompatibleTls(socket: SSLSocket) {
+            val supported = socket.supportedProtocols.toSet()
+            socket.enabledProtocols = when {
+                "TLSv1.2" in supported -> arrayOf("TLSv1.2")
+                "TLSv1.3" in supported -> arrayOf("TLSv1.3")
+                else -> socket.supportedProtocols
+            }
+        }
+
+        fun configureCompatibleTls(serverSocket: SSLServerSocket) {
+            val supported = serverSocket.supportedProtocols.toSet()
+            serverSocket.enabledProtocols = when {
+                "TLSv1.2" in supported -> arrayOf("TLSv1.2")
+                "TLSv1.3" in supported -> arrayOf("TLSv1.3")
+                else -> serverSocket.supportedProtocols
+            }
         }
     }
 }
@@ -101,7 +129,8 @@ class CompanionIdentity(
         ?: "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}".trim().take(40)
 
     init {
-        if (!store.containsAlias(alias)) {
+        if (!store.containsAlias(alias) || runCatching { store.getCertificate(alias) == null }.getOrDefault(true)) {
+            runCatching { store.deleteEntry(alias) }
             createIdentity()
         }
     }
@@ -122,10 +151,6 @@ class CompanionIdentity(
     fun createKeyManagers(): Array<KeyManager> =
         SingleAliasX509KeyManager.wrapForAlias(store, alias)
 
-    /**
-     * SSLContext for initial pairing handshake. Captures the peer certificate so
-     * the caller can verify the QR fingerprint prefix and complete SAS code confirmation.
-     */
     fun createPairingSslContext(
         capturedPeerCertificate: AtomicReference<X509Certificate?>,
         expectedFingerprintPrefix: String? = null
@@ -150,15 +175,11 @@ class CompanionIdentity(
                 capturedPeerCertificate.set(cert)
             }
         }
-        return SSLContext.getInstance("TLS").apply {
+        return SSLContext.getInstance("TLSv1.2").apply {
             init(createKeyManagers(), arrayOf(trustManager), SecureRandom())
         }
     }
 
-    /**
-     * Strict mutual-TLS SSLContext that accepts ONLY peers whose SHA-256 certificate
-     * fingerprint is present in [isFingerprintAllowed].
-     */
     fun createPinnedSslContext(
         capturedPeerFingerprint: AtomicReference<String?>,
         isFingerprintAllowed: (String) -> Boolean
@@ -183,7 +204,7 @@ class CompanionIdentity(
                 capturedPeerFingerprint.set(fp)
             }
         }
-        return SSLContext.getInstance("TLS").apply {
+        return SSLContext.getInstance("TLSv1.2").apply {
             init(createKeyManagers(), arrayOf(trustManager), SecureRandom())
         }
     }

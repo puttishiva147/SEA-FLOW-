@@ -229,17 +229,18 @@ internal fun TvRemoteScreen(
             elevation = 1.dp,
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
                         text = companionState.peerName.ifBlank { nickname },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = SeaflowColors.Charcoal
+                        color = SeaflowColors.Charcoal,
+                        modifier = Modifier.weight(1f)
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         ConnectionPill(
@@ -256,16 +257,31 @@ internal fun TvRemoteScreen(
                             }
                         )
                         if (atvConnected) {
-                            ConnectionPill(label = "ATV Remote", color = SeaflowColors.Teal)
+                            ConnectionPill(label = "ATV", color = SeaflowColors.Teal)
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TactileButton(
+                        text = "Speak Command",
+                        filled = true,
+                        accent = SeaflowColors.Coral,
+                        fontSizeSp = 12f,
+                        minHeight = 36.dp,
+                        haptics = haptics,
+                        modifier = Modifier.weight(1f),
+                        onClick = { triggerVoiceAction(VoiceListeningService.ACTION_PUSH_TO_TALK) }
+                    )
                     TactileButton(
                         text = if (companionState.connected) "Disconnect" else "Reconnect",
                         filled = !companionState.connected,
                         accent = if (companionState.connected) SeaflowColors.Slate else SeaflowColors.Teal,
                         fontSizeSp = 12f,
+                        minHeight = 36.dp,
                         haptics = haptics,
                         onClick = {
                             if (companionState.connected) {
@@ -280,6 +296,7 @@ internal fun TvRemoteScreen(
                         filled = false,
                         accent = SeaflowColors.Charcoal,
                         fontSizeSp = 12f,
+                        minHeight = 36.dp,
                         haptics = haptics,
                         onClick = onBackToTvs
                     )

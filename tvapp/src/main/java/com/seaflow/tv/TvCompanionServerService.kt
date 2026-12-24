@@ -36,6 +36,7 @@ import com.seaflow.shared.protocol.NetworkUtils
 import com.seaflow.shared.protocol.PairedPeer
 import com.seaflow.shared.protocol.PairingQrPayload
 import com.seaflow.shared.protocol.SeaflowMood
+import com.seaflow.shared.protocol.SingleAliasX509KeyManager
 import com.seaflow.shared.protocol.TtsAudioChunk
 import com.seaflow.shared.protocol.VolumeAction
 import com.seaflow.shared.protocol.PairingSessionManager
@@ -133,6 +134,15 @@ class TvCompanionServerService : Service() {
     @Volatile
     private var lastSyncedAtMs: Long = 0L
 
+    @Volatile
+    private var lastAccessibilityEnabled: Boolean = false
+
+    @Volatile
+    private var lastOverlayGranted: Boolean = false
+
+    @Volatile
+    private var lastMicPermission: Boolean = false
+
     private val countdownRunnable = object : Runnable {
         override fun run() {
             if (!running.get()) return
@@ -140,16 +150,32 @@ class TvCompanionServerService : Service() {
             val savedIp = _uiState.value.localIp
             val ipChanged = currentIp.isNotBlank() && (savedIp.isBlank() || savedIp == "Unavailable" || savedIp != currentIp)
             val remaining = sessionManager.currentSessionRemainingSeconds()
+            val accessNow = SeaflowAccessibilityService.isEnabledInSettings(this@TvCompanionServerService)
+            val overlayNow = android.provider.Settings.canDrawOverlays(this@TvCompanionServerService)
+            val micNow = ContextCompat.checkSelfPermission(
+                this@TvCompanionServerService,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            val capsChanged = (accessNow != lastAccessibilityEnabled) ||
+                (overlayNow != lastOverlayGranted) ||
+                (micNow != lastMicPermission)
+            lastAccessibilityEnabled = accessNow
+            lastOverlayGranted = overlayNow
+            lastMicPermission = micNow
+
             if (ipChanged || (remaining <= 0L && activeClients.isEmpty())) {
                 refreshQrSession(forceRotate = remaining <= 0L || savedIp != currentIp)
             } else {
                 _uiState.update {
                     it.copy(
                         pairingRemainingSeconds = remaining,
-                        accessibilityEnabled = SeaflowAccessibilityService.isEnabled,
-                        overlayPermissionGranted = android.provider.Settings.canDrawOverlays(this@TvCompanionServerService)
+                        accessibilityEnabled = accessNow,
+                        overlayPermissionGranted = overlayNow
                     )
                 }
+            }
+            if (capsChanged) {
+                broadcastDeviceInfoToAll()
             }
             if (activeClients.isEmpty() && _uiState.value.assistant.state.isActiveOverlayState &&
                 System.currentTimeMillis() - lastSyncedAtMs > 12_000L
@@ -166,6 +192,18 @@ class TvCompanionServerService : Service() {
         identity = CompanionIdentity(this, alias = "seaflow-tv-identity")
         peerStore = CompanionPeerStore(this, prefsName = "seaflow_tv_peers")
         commandExecutor = TvCommandExecutor(this)
+        lastAccessibilityEnabled = SeaflowAccessibilityService.isEnabledInSettings(this)
+        lastOverlayGranted = android.provider.Settings.canDrawOverlays(this)
+        lastMicPermission = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        SeaflowAccessibilityService.onStateChanged = {
+            mainHandler.post {
+                val now = SeaflowAccessibilityService.isEnabledInSettings(this)
+                lastAccessibilityEnabled = now
+                _uiState.update { it.copy(accessibilityEnabled = now) }
+                broadcastDeviceInfoToAll()
+            }
+        }
         sessionManager = PairingSessionManager(
             deviceId = identity.deviceId,
             deviceName = identity.deviceName,
@@ -241,6 +279,21 @@ class TvCompanionServerService : Service() {
             it.copy(
                 pairedPeers = peerStore.listPeers(),
                 lastStatus = "Revoked paired device."
+            )
+        }
+    }
+
+    fun disconnectPhone() {
+        activeClients.filter { it.authenticated }.forEach { client ->
+            runCatching { client.sendControl(CompanionMessage.of(CompanionConstants.MessageType.SESSION_CLOSE)) }
+            client.close()
+        }
+        recordEvent("Disconnected phone")
+        _uiState.update {
+            it.copy(
+                connectedPhoneName = null,
+                connectedPhoneId = null,
+                lastStatus = "Phone disconnected — ready to reconnect"
             )
         }
     }
@@ -355,8 +408,7 @@ class TvCompanionServerService : Service() {
             val server = sslContext.serverSocketFactory.createServerSocket() as SSLServerSocket
             server.reuseAddress = true
             server.needClientAuth = true
-            val supported = server.supportedProtocols.toSet()
-            server.enabledProtocols = listOf("TLSv1.3", "TLSv1.2").filter { it in supported }.toTypedArray()
+            SingleAliasX509KeyManager.configureCompatibleTls(server)
             server.bind(InetSocketAddress(CompanionConstants.DEFAULT_PORT))
             serverSocket = server
 
@@ -377,7 +429,7 @@ class TvCompanionServerService : Service() {
                 _uiState.update {
                     it.copy(
                         serverRunning = false,
-                        lastStatus = "Server error: ${error.localizedMessage ?: "unknown error"}"
+                        lastStatus = "Server error: ${error.localizedMessage ?: error.javaClass.simpleName}"
                     )
                 }
             }
@@ -404,6 +456,7 @@ class TvCompanionServerService : Service() {
                 peerStore.updateEndpoint(clientFp, remoteIp, socket.port)
                 activeClients.add(client)
                 socket.soTimeout = CompanionConstants.HEARTBEAT_TIMEOUT_MS.toInt()
+                recordEvent("Connected · ${knownPeer.deviceName} ($remoteIp)")
                 _uiState.update {
                     it.copy(
                         connectedPhoneName = knownPeer.deviceName,
@@ -421,8 +474,15 @@ class TvCompanionServerService : Service() {
         } catch (_: EOFException) {
             // Normal disconnect
         } catch (error: Exception) {
-            _uiState.update {
-                it.copy(lastStatus = "Connection closed: ${error.localizedMessage ?: "error"}")
+            val detail = "${error.javaClass.simpleName}: ${error.localizedMessage ?: "closed"}"
+            val hasActiveAuth = activeClients.any { it.authenticated && it !== session }
+            if (running.get() && !detail.contains("Socket closed", ignoreCase = true)) {
+                recordEvent("Link notice: $detail")
+            }
+            if (!hasActiveAuth && running.get()) {
+                _uiState.update {
+                    it.copy(lastStatus = "Waiting for phone ($detail)")
+                }
             }
         } finally {
             session?.let {
@@ -550,12 +610,15 @@ class TvCompanionServerService : Service() {
                 }
             )
             refreshQrSession(forceRotate = true)
+            recordEvent("Paired with $phoneName ($remoteIp)")
             _uiState.update {
                 it.copy(
                     pairedPeers = peerStore.listPeers(),
                     lastStatus = "Paired with $phoneName!"
                 )
             }
+            // Allow phone to finish reading PAIR_RESULT before finally closes the pairing socket.
+            runCatching { Thread.sleep(350L) }
         } finally {
             sessionManager.releaseAttempt()
         }
@@ -568,12 +631,13 @@ class TvCompanionServerService : Service() {
                 put("reason", reason)
             }
         )
+        runCatching { Thread.sleep(150L) }
         _uiState.update { it.copy(lastStatus = reason) }
     }
 
-    private fun sendInitialTvSnapshot(client: ClientSession) {
+    private fun buildDeviceInfoMessage(): CompanionMessage {
         val caps = commandExecutor.currentCapabilities()
-        val deviceInfo = CompanionMessage.of(CompanionConstants.MessageType.DEVICE_INFO) {
+        return CompanionMessage.of(CompanionConstants.MessageType.DEVICE_INFO) {
             put("deviceId", identity.deviceId)
             put("deviceName", identity.deviceName)
             put("model", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
@@ -582,7 +646,15 @@ class TvCompanionServerService : Service() {
             put("capabilities", caps.toJson())
             put("voiceProfile", _uiState.value.voiceProfileName)
         }
-        client.sendControlSafe(deviceInfo)
+    }
+
+    private fun broadcastDeviceInfoToAll() {
+        val msg = buildDeviceInfoMessage()
+        activeClients.filter { it.authenticated }.forEach { it.sendControlSafe(msg) }
+    }
+
+    private fun sendInitialTvSnapshot(client: ClientSession) {
+        client.sendControlSafe(buildDeviceInfoMessage())
         client.sendControlSafe(CompanionMessage.appListMessage(commandExecutor.listInstalledApps()))
         broadcastMicStatus()
     }
@@ -894,6 +966,7 @@ class TvCompanionServerService : Service() {
 
     override fun onDestroy() {
         running.set(false)
+        SeaflowAccessibilityService.onStateChanged = null
         mainHandler.removeCallbacks(countdownRunnable)
         stopTvMic()
         ttsPlayer.stop()
@@ -932,6 +1005,7 @@ class TvCompanionServerService : Service() {
             synchronized(writeLock) {
                 if (!open || socket.isClosed) return
                 CompanionWire.writeControl(outputStream, message.toJsonString())
+                outputStream.flush()
             }
         }
 

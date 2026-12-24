@@ -16,6 +16,7 @@ import com.seaflow.shared.protocol.PairedPeer
 import com.seaflow.shared.protocol.PairingQrPayload
 import com.seaflow.shared.protocol.ReconnectBackoff
 import com.seaflow.shared.protocol.SeaflowMood
+import com.seaflow.shared.protocol.SingleAliasX509KeyManager
 import com.seaflow.shared.protocol.TtsAudioChunk
 import com.seaflow.shared.protocol.TvAppInfo
 import com.seaflow.shared.protocol.TvCapabilities
@@ -34,6 +35,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLSocket
 
 data class CompanionConnectionState(
@@ -185,8 +187,7 @@ class CompanionClient(context: Context) : AutoCloseable {
         try {
             s.connect(InetSocketAddress(host.trim(), port), CompanionConstants.CONNECT_TIMEOUT_MS)
             s.soTimeout = CompanionConstants.PAIRING_SOCKET_TIMEOUT_MS
-            val supported = s.supportedProtocols.toSet()
-            s.enabledProtocols = listOf("TLSv1.3", "TLSv1.2").filter { it in supported }.toTypedArray()
+            SingleAliasX509KeyManager.configureCompatibleTls(s)
             s.startHandshake()
 
             val serverCert = capturedCert.get()
@@ -227,7 +228,8 @@ class CompanionClient(context: Context) : AutoCloseable {
             return PairingHandle(s, tvDeviceId, tvDeviceName, tvFp, host.trim(), port, expectedSas)
         } catch (error: Exception) {
             runCatching { s.close() }
-            throw error
+            val detail = error.localizedMessage?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+            throw IllegalStateException("Pairing failed ($detail)", error)
         }
     }
 
@@ -268,8 +270,7 @@ class CompanionClient(context: Context) : AutoCloseable {
         try {
             s.connect(InetSocketAddress(peer.lastHost, peer.lastPort), CompanionConstants.CONNECT_TIMEOUT_MS)
             s.soTimeout = CompanionConstants.HEARTBEAT_TIMEOUT_MS.toInt()
-            val supported = s.supportedProtocols.toSet()
-            s.enabledProtocols = listOf("TLSv1.3", "TLSv1.2").filter { it in supported }.toTypedArray()
+            SingleAliasX509KeyManager.configureCompatibleTls(s)
             s.startHandshake()
 
             socket = s
@@ -296,15 +297,36 @@ class CompanionClient(context: Context) : AutoCloseable {
         } catch (error: Exception) {
             runCatching { s.close() }
             active.set(false)
-            _state.update {
-                it.copy(
-                    connected = false,
-                    connecting = false,
-                    pingMs = null,
-                    status = "Offline (${error.localizedMessage ?: "TV unreachable"}). Retrying…"
-                )
+            val msg = error.localizedMessage.orEmpty()
+            val fatalCertError = (error is SecurityException || error is IllegalArgumentException) ||
+                (error is SSLHandshakeException && (
+                    msg.contains("not paired", ignoreCase = true) ||
+                        msg.contains("revoked", ignoreCase = true) ||
+                        msg.contains("certificate", ignoreCase = true)
+                    ))
+            if (fatalCertError) {
+                wantsConnected.set(false)
+                cancelReconnect()
+                _state.update {
+                    it.copy(
+                        connected = false,
+                        connecting = false,
+                        pingMs = null,
+                        status = "Pairing certificate changed — Forget TV & scan QR again"
+                    )
+                }
+            } else {
+                val reason = msg.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
+                _state.update {
+                    it.copy(
+                        connected = false,
+                        connecting = false,
+                        pingMs = null,
+                        status = "TV unreachable ($reason). Retrying…"
+                    )
+                }
+                scheduleReconnect(peer)
             }
-            scheduleReconnect(peer)
         }
     }
 

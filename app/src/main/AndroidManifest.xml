@@ -22,8 +22,8 @@
     <application
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:label="SEA FLOW"
-        android:icon="@drawable/ic_seaflow_logo"
-        android:roundIcon="@drawable/ic_seaflow_logo"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:usesCleartextTraffic="false">
 
         <activity

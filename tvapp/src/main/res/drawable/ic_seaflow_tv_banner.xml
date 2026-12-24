@@ -3,34 +3,91 @@
     android:height="180dp"
     android:viewportWidth="320"
     android:viewportHeight="180">
-    <!-- Clean architectural white Leanback TV banner with official SEA FLOW brand mark -->
+    <!-- Official SEA FLOW TV Leanback Banner: Sleek Charcoal + Cyan/Coral Horizon + Dual-Ribbon Mark + Bold Geometric Wordmark -->
     <path
-        android:fillColor="#FFFFFF"
+        android:fillColor="#0F172A"
         android:pathData="M0,0 L320,0 L320,180 L0,180 Z" />
-    <path
-        android:fillColor="#F1F5F9"
-        android:pathData="M0,168 L320,168 L320,180 L0,180 Z" />
-    <path
-        android:fillColor="#0097B2"
-        android:pathData="M0,168 L130,168 L130,174 L0,174 Z" />
-    <path
-        android:fillColor="#E85D4A"
-        android:pathData="M130,168 L176,168 L176,174 L130,174 Z" />
 
-    <!-- Official dual-ribbon mark centered -->
+    <!-- Subtle top/side accent sheen -->
+    <path
+        android:fillColor="#162338"
+        android:pathData="M0,0 L320,0 L320,96 Q160,136 0,90 Z" />
+
+    <!-- Bottom signature dual-accent bar -->
+    <path
+        android:fillColor="#00B4D8"
+        android:pathData="M0,172 L220,172 L220,180 L0,180 Z" />
+    <path
+        android:fillColor="#F06449"
+        android:pathData="M220,172 L320,172 L320,180 L220,180 Z" />
+
+    <!-- Left corporate dual-ribbon mark -->
     <group
-        android:translateX="110"
+        android:translateX="28"
         android:translateY="38"
-        android:scaleX="0.92"
-        android:scaleY="0.92">
+        android:scaleX="0.96"
+        android:scaleY="0.96">
         <path
-            android:fillColor="#0097B2"
+            android:fillColor="#00B4D8"
             android:pathData="M29,40 C29,25 40,17 58,17 L79,17 C82,17 85,20 85,23 C85,26 82,29 79,29 L58,29 C46,29 41,33 41,39 C41,45 47,48 57,49 L63,50 C76,52 85,59 85,71 L85,72 C85,76 82,78 78,78 L71,78 C71,68 65,62 54,61 L48,60 C35,58 29,51 29,40 Z" />
         <path
-            android:fillColor="#111827"
+            android:fillColor="#FFFFFF"
             android:pathData="M79,68 C79,83 68,91 50,91 L29,91 C26,91 23,88 23,85 C23,82 26,79 29,79 L50,79 C62,79 67,75 67,69 C67,63 61,60 51,59 L45,58 C32,56 23,49 23,37 L23,36 C23,32 26,30 30,30 L37,30 C37,40 43,46 54,47 L60,48 C73,50 79,57 79,68 Z" />
         <path
-            android:fillColor="#E85D4A"
+            android:fillColor="#F06449"
             android:pathData="M82,23 m-6,0 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0" />
     </group>
+
+    <!-- Bold crisp vector wordmark: "SEA" (White) -->
+    <group
+        android:translateX="134"
+        android:translateY="64">
+        <!-- S -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M2,8 Q2,0 13,0 L21,0 L21,5 L12,5 Q8,5 8,8 Q8,10 13,11 L16,12 Q23,14 23,20 Q23,27 12,27 L2,27 L2,22 L12,22 Q17,22 17,19 Q17,17 12,16 L9,15 Q2,13 2,8 Z" />
+        <!-- E -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M30,0 L50,0 L50,5 L36,5 L36,11 L48,11 L48,16 L36,16 L36,22 L50,22 L50,27 L30,27 Z" />
+        <!-- A -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M56,27 L66,0 L73,0 L83,27 L76,27 L74,21 L65,21 L63,27 Z M66.5,16 L72.5,16 L69.5,6.5 Z" />
+    </group>
+
+    <!-- Bold crisp vector wordmark: "FLOW" (Ocean Cyan) -->
+    <group
+        android:translateX="134"
+        android:translateY="98">
+        <!-- F -->
+        <path
+            android:fillColor="#00B4D8"
+            android:pathData="M2,0 L21,0 L21,5 L8,5 L8,11 L19,11 L19,16 L8,16 L8,26 L2,26 Z" />
+        <!-- L -->
+        <path
+            android:fillColor="#00B4D8"
+            android:pathData="M27,0 L33,0 L33,21 L45,21 L45,26 L27,26 Z" />
+        <!-- O -->
+        <path
+            android:fillColor="#00B4D8"
+            android:pathData="M50,13 Q50,0 63,0 Q76,0 76,13 Q76,26 63,26 Q50,26 50,13 Z M56,13 Q56,21 63,21 Q70,21 70,13 Q70,5 63,5 Q56,5 56,13 Z" />
+        <!-- W -->
+        <path
+            android:fillColor="#00B4D8"
+            android:pathData="M81,0 L87,0 L91,17 L96,2 L101,2 L106,17 L110,0 L116,0 L109,26 L103,26 L98.5,11 L94,26 L88,26 Z" />
+    </group>
+
+    <!-- Sleek TV pill badge (Coral) -->
+    <path
+        android:fillColor="#F06449"
+        android:pathData="M236,64 L286,64 Q293,64 293,71 L293,84 Q293,91 286,91 L236,91 Q229,91 229,84 L229,71 Q229,64 236,64 Z" />
+    <!-- T -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M242,70 L259,70 L259,74 L252.5,74 L252.5,85 L248.5,85 L248.5,74 L242,74 Z" />
+    <!-- V -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M262,70 L266.5,70 L270.5,80.5 L274.5,70 L279,70 L272.5,85 L268.5,85 Z" />
 </vector>

@@ -32,8 +32,8 @@
     <application
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:label="SEA FLOW TV"
-        android:icon="@drawable/ic_seaflow_logo"
-        android:roundIcon="@drawable/ic_seaflow_logo"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:banner="@drawable/ic_seaflow_tv_banner"
         android:usesCleartextTraffic="false">
 
