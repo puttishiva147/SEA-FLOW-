@@ -43,6 +43,9 @@ data class CompanionConnectionState(
     val port: Int = CompanionConstants.DEFAULT_PORT,
     val status: String = "Companion disconnected",
     val lastActionStatus: String = "",
+    val lastActionOk: Boolean = true,
+    val lastActionAtMs: Long = 0L,
+    val pingMs: Long? = null,
     val installedApps: List<TvAppInfo> = emptyList(),
     val tvMicAvailable: Boolean = false,
     val tvMicMuted: Boolean = false,
@@ -332,7 +335,11 @@ class CompanionClient(context: Context) : AutoCloseable {
                 val detail = p.optString("detail", "")
                 val ok = p.optBoolean("ok", true)
                 _state.update {
-                    it.copy(lastActionStatus = if (ok) detail else "TV: $detail")
+                    it.copy(
+                        lastActionStatus = if (ok) "✓ $detail" else "✗ $detail",
+                        lastActionOk = ok,
+                        lastActionAtMs = System.currentTimeMillis()
+                    )
                 }
             }
             CompanionConstants.MessageType.MIC_STATUS -> {
@@ -345,7 +352,13 @@ class CompanionClient(context: Context) : AutoCloseable {
                     )
                 }
             }
-            CompanionConstants.MessageType.PONG -> Unit
+            CompanionConstants.MessageType.PONG -> {
+                val echoTs = p.optLong("echoTs", 0L)
+                if (echoTs > 0L) {
+                    val rtt = (System.currentTimeMillis() - echoTs).coerceIn(0L, 60_000L)
+                    _state.update { it.copy(pingMs = rtt) }
+                }
+            }
         }
     }
 
@@ -490,13 +503,21 @@ class CompanionClient(context: Context) : AutoCloseable {
         }
     }
 
+    fun sendPingNow() {
+        sendControl(
+            CompanionMessage.of(CompanionConstants.MessageType.PING) {
+                put("ts", System.currentTimeMillis())
+            }
+        )
+    }
+
     private fun startHeartbeat() {
         stopHeartbeat()
         heartbeatTask = scheduler.scheduleAtFixedRate({
             if (isConnected()) {
-                sendControl(CompanionMessage.of(CompanionConstants.MessageType.PING))
+                sendPingNow()
             }
-        }, CompanionConstants.HEARTBEAT_INTERVAL_MS, CompanionConstants.HEARTBEAT_INTERVAL_MS, TimeUnit.MILLISECONDS)
+        }, 1_000L, CompanionConstants.HEARTBEAT_INTERVAL_MS, TimeUnit.MILLISECONDS)
     }
 
     private fun stopHeartbeat() {

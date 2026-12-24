@@ -9,6 +9,12 @@ import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -24,12 +30,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,9 +54,13 @@ import com.seaflow.shared.protocol.CompanionConstants
 import com.seaflow.shared.protocol.CompanionPairingProtocol
 import com.seaflow.shared.protocol.PairedPeer
 import com.seaflow.shared.protocol.PairingQrPayload
+import com.seaflow.shared.ui.GlassCard
+import com.seaflow.shared.ui.OceanBackground
 import com.seaflow.shared.ui.SeaflowColors
 import com.seaflow.shared.ui.SeaflowTheme
 import com.seaflow.shared.ui.StgFooter
+import com.seaflow.shared.ui.TactileButton
+import com.seaflow.shared.ui.rememberSeaflowHaptics
 import com.seaflow.shared.voice.VoiceCommandParser
 import java.util.Base64
 import java.util.concurrent.Executors
@@ -85,7 +90,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** Discovers both SEA FLOW TV Companion (_seaflow._tcp.) and Android TV Remote v2 (_androidtvremote2._tcp.). */
 private class TvDiscoveryController(
     context: Context,
     private val onUpdate: (String, List<TvCandidate>, Boolean) -> Unit
@@ -101,15 +105,15 @@ private class TvDiscoveryController(
 
     private val scanTimeout = Runnable {
         finishScan(
-            if (found.isEmpty()) "Scan complete. No TVs found. You can also scan the QR code on SEA FLOW TV or enter its IP."
-            else "Scan complete. Found ${found.size} service(s)."
+            if (found.isEmpty()) "No TVs advertised yet. Try Scan QR Code on SEA FLOW TV or enter the TV's IP."
+            else "Found ${found.size} TV service(s)."
         )
     }
 
     fun start() {
         stop()
         found.clear()
-        publish("Searching for SEA FLOW TV & Android TV Remote services…", true)
+        publish("Scanning Wi-Fi for SEA FLOW TV & Android TV Remote…", true)
         try {
             multicastLock = wifi.createMulticastLock("seaflow-mdns").apply {
                 setReferenceCounted(false)
@@ -195,6 +199,7 @@ private class TvDiscoveryController(
 
 @Composable
 private fun SeaflowMobileApp(context: Context) {
+    val haptics = rememberSeaflowHaptics()
     val preferences = remember(context) { context.getSharedPreferences("seaflow_tv_pairing", Context.MODE_PRIVATE) }
     val companionClient = remember(context) {
         CompanionSessionHolder.companionClient ?: CompanionClient(context.applicationContext).also {
@@ -202,6 +207,7 @@ private fun SeaflowMobileApp(context: Context) {
         }
     }
     val companionState by companionClient.state.collectAsState()
+    val voiceState by VoiceListeningService.snapshot.collectAsState()
 
     var companionPeers by remember { mutableStateOf(companionClient.peerStore.listPeers()) }
     var atvSavedHost by remember { mutableStateOf(preferences.getString("paired_tv_host", null)) }
@@ -226,7 +232,6 @@ private fun SeaflowMobileApp(context: Context) {
     var devices by remember { mutableStateOf(emptyList<TvCandidate>()) }
     var manualHost by remember { mutableStateOf("") }
 
-    // Android TV Remote v2 pairing state
     var atvPin by remember { mutableStateOf("") }
     var pendingTvName by remember { mutableStateOf("") }
     var pendingTvHost by remember { mutableStateOf("") }
@@ -234,8 +239,6 @@ private fun SeaflowMobileApp(context: Context) {
     var pairingBusy by remember { mutableStateOf(false) }
     var atvPairingSession by remember { mutableStateOf<TvPairingClient.PairingSession?>(null) }
     val atvSessionRef = remember { AtomicReference<TvPairingClient.PairingSession?>(null) }
-
-    // SEA FLOW Companion QR/SAS pairing state
     var companionPairingHandle by remember { mutableStateOf<CompanionClient.PairingHandle?>(null) }
 
     val executor = remember { Executors.newSingleThreadExecutor() }
@@ -260,6 +263,7 @@ private fun SeaflowMobileApp(context: Context) {
     fun startAtvPairing(hostValue: String, displayName: String) {
         val host = hostValue.trim()
         if (host.isBlank() || host.any(Char::isWhitespace)) {
+            haptics.error()
             pairingStatus = "Enter a valid TV IP address."
             return
         }
@@ -272,6 +276,7 @@ private fun SeaflowMobileApp(context: Context) {
             try {
                 val session = TvPairingClient(context.applicationContext).begin(host)
                 mainHandler.post {
+                    haptics.wake()
                     atvPairingSession = session
                     atvSessionRef.set(session)
                     pairingBusy = false
@@ -281,6 +286,7 @@ private fun SeaflowMobileApp(context: Context) {
                 }
             } catch (error: Exception) {
                 mainHandler.post {
+                    haptics.error()
                     pairingBusy = false
                     pairingStatus = error.localizedMessage ?: "Could not start TV pairing."
                 }
@@ -290,19 +296,21 @@ private fun SeaflowMobileApp(context: Context) {
 
     fun startCompanionPairing(host: String, port: Int = CompanionConstants.DEFAULT_PORT, qrPayload: PairingQrPayload? = null) {
         pairingBusy = true
-        pairingStatus = "Opening encrypted pairing channel to $host:$port…"
+        pairingStatus = "Connecting securely to $host:$port…"
         executor.execute {
             try {
                 val handle = companionClient.beginPairing(host, port, qrPayload)
                 mainHandler.post {
+                    haptics.wake()
                     companionPairingHandle?.cancel()
                     companionPairingHandle = handle
                     pairingBusy = false
-                    pairingStatus = "Verify the 6-digit code matches your TV screen."
+                    pairingStatus = "Match this 6-digit code with your TV screen."
                     stage = "pair_companion_sas"
                 }
             } catch (error: Exception) {
                 mainHandler.post {
+                    haptics.error()
                     pairingBusy = false
                     pairingStatus = error.localizedMessage ?: "Companion pairing failed."
                 }
@@ -311,6 +319,7 @@ private fun SeaflowMobileApp(context: Context) {
     }
 
     fun openUnifiedRemote(companionPeer: PairedPeer?) {
+        haptics.tap()
         preferences.edit().putString("tv_nickname", tvNickname.ifBlank { VoiceCommandParser.DEFAULT_WAKE_NAME }).apply()
         if (companionPeer != null) {
             companionClient.connectPinned(companionPeer)
@@ -325,6 +334,7 @@ private fun SeaflowMobileApp(context: Context) {
                         mainHandler.post { remoteStatus = msg }
                     }
                     mainHandler.post {
+                        haptics.success()
                         CompanionSessionHolder.atvRemoteClient?.close()
                         CompanionSessionHolder.atvRemoteClient = client
                         atvRemoteClient = client
@@ -340,10 +350,10 @@ private fun SeaflowMobileApp(context: Context) {
         stage = "remote"
     }
 
-    Surface(Modifier.fillMaxSize(), color = SeaflowColors.DeepNavy) {
+    OceanBackground(activeGlow = voiceState.state.isActiveOverlayState || companionState.connected) {
         Column(
-            Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Top Brand Bar
             Row(
@@ -361,420 +371,490 @@ private fun SeaflowMobileApp(context: Context) {
                         modifier = Modifier.size(38.dp)
                     )
                     Row {
-                        Text("SEA ", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text("SEA ", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = SeaflowColors.TextPrimary)
                         Text("FLOW", color = SeaflowColors.Cyan, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     }
                 }
-                TextButton(onClick = { stage = "settings" }) {
+                TextButton(onClick = { haptics.tick(); stage = "settings" }) {
                     Text("Settings", color = SeaflowColors.AquaSoft)
                 }
             }
 
-            when (stage) {
-                "welcome" -> {
-                    Column(
-                        Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        Spacer(Modifier.padding(top = 12.dp))
-                        Text("One voice assistant.\nPhone & TV connected.", style = MaterialTheme.typography.headlineLarge)
-                        Text(
-                            "Say “Hey SeaFlow” to launch TV apps, navigate, adjust volume, control playback, and keep both screens synchronized.",
-                            color = SeaflowColors.TextMuted,
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                        SetupStep("01", "Install SEA FLOW TV", "Open the companion app on your Android TV / Google TV")
-                        SetupStep("02", "Scan QR code or discover", "One-time encrypted pairing with 6-digit confirmation")
-                        SetupStep("03", "Speak naturally", "Male Indian English assistant voice synced across devices")
-                    }
-                    Button(
-                        onClick = { stage = "qr_scan" },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = SeaflowColors.Aqua)
-                    ) { Text("Scan TV Pairing QR Code") }
-                    OutlinedButton(
-                        onClick = { stage = "discover" },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Discover TVs on Wi-Fi") }
-                    StgFooter()
-                }
-
-                "qr_scan" -> {
-                    QrScannerScreen(
-                        onQrScanned = { raw ->
-                            try {
-                                val parsed = CompanionPairingProtocol.decodeQrPayload(raw)
-                                startCompanionPairing(parsed.host, parsed.port, parsed)
-                            } catch (error: Exception) {
-                                pairingStatus = error.localizedMessage ?: "Invalid SEA FLOW QR code."
-                                stage = "discover"
-                            }
-                        },
-                        onCancel = { stage = if (hasAnySaved) "connected" else "discover" }
-                    )
-                }
-
-                "discover" -> {
-                    Text("Connect Your TV", style = MaterialTheme.typography.headlineMedium)
-                    Button(
-                        onClick = { stage = "qr_scan" },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = SeaflowColors.Aqua)
-                    ) { Text("Scan SEA FLOW TV QR Code") }
-
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = SeaflowColors.OceanSurface),
-                        shape = RoundedCornerShape(18.dp)
-                    ) {
-                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("LOCAL NETWORK DISCOVERY", color = SeaflowColors.Cyan, style = MaterialTheme.typography.labelLarge)
-                            Button(
-                                onClick = { discovery.start() },
-                                enabled = !scanning,
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text(if (scanning) "Searching…" else "Find TVs on Wi-Fi") }
-                            if (scanning) {
-                                OutlinedButton(onClick = { discovery.stop() }, modifier = Modifier.fillMaxWidth()) {
-                                    Text("Stop search")
+            // Smooth animated screen transitions
+            AnimatedContent(
+                targetState = stage,
+                transitionSpec = {
+                    (fadeIn() + slideInHorizontally { it / 6 }) togetherWith
+                        (fadeOut() + slideOutHorizontally { -it / 6 })
+                },
+                modifier = Modifier.weight(1f),
+                label = "mobile_stage"
+            ) { currentStage ->
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    when (currentStage) {
+                        "welcome" -> {
+                            Column(
+                                Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                Spacer(Modifier.padding(top = 12.dp))
+                                Text(
+                                    "One voice assistant.\nPhone & TV connected.",
+                                    style = MaterialTheme.typography.headlineLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SeaflowColors.TextPrimary
+                                )
+                                Text(
+                                    "Tap the voice orb or say “Hey SeaFlow” (English or Hinglish) to launch apps, adjust volume, control playback, and sync both screens.",
+                                    color = SeaflowColors.TextMuted,
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        SetupStep("01", "Open SEA FLOW TV", "Keep your phone and TV on the same Wi-Fi")
+                                        SetupStep("02", "Scan QR & confirm code", "Encrypted mTLS pairing with 6-digit match")
+                                        SetupStep("03", "Speak naturally", "1-tap Push-to-Talk or “Hey SeaFlow” wake word")
+                                    }
                                 }
                             }
-                            Text(scanStatus, color = SeaflowColors.TextMuted, style = MaterialTheme.typography.bodySmall)
-                            if (pairingStatus.isNotBlank()) {
-                                Text(pairingStatus, color = SeaflowColors.Warning, style = MaterialTheme.typography.bodySmall)
+                            TactileButton(
+                                text = "Scan TV Pairing QR Code",
+                                onClick = { stage = "qr_scan" },
+                                accent = SeaflowColors.Aqua,
+                                haptics = haptics,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            TactileButton(
+                                text = "Discover TVs on Wi-Fi",
+                                onClick = { stage = "discover" },
+                                filled = false,
+                                haptics = haptics,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            StgFooter()
+                        }
+
+                        "qr_scan" -> {
+                            QrScannerScreen(
+                                onQrScanned = { raw ->
+                                    try {
+                                        val parsed = CompanionPairingProtocol.decodeQrPayload(raw)
+                                        haptics.wake()
+                                        startCompanionPairing(parsed.host, parsed.port, parsed)
+                                    } catch (error: Exception) {
+                                        haptics.error()
+                                        pairingStatus = error.localizedMessage ?: "Invalid SEA FLOW QR code."
+                                        stage = "discover"
+                                    }
+                                },
+                                onCancel = { haptics.tick(); stage = if (hasAnySaved) "connected" else "discover" }
+                            )
+                        }
+
+                        "discover" -> {
+                            Text("Connect Your TV", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                            TactileButton(
+                                text = "Scan SEA FLOW TV QR Code",
+                                onClick = { stage = "qr_scan" },
+                                accent = SeaflowColors.Aqua,
+                                haptics = haptics,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("LOCAL NETWORK DISCOVERY", color = SeaflowColors.Cyan, style = MaterialTheme.typography.labelLarge)
+                                    TactileButton(
+                                        text = if (scanning) "Searching…" else "Find TVs on Wi-Fi",
+                                        onClick = { discovery.start() },
+                                        enabled = !scanning,
+                                        haptics = haptics,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    if (scanning) {
+                                        TactileButton("Stop Search", { discovery.stop() }, Modifier.fillMaxWidth(), filled = false, haptics = haptics)
+                                    }
+                                    Text(scanStatus, color = SeaflowColors.TextMuted, style = MaterialTheme.typography.bodySmall)
+                                    if (pairingStatus.isNotBlank()) {
+                                        Text(pairingStatus, color = SeaflowColors.Warning, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+
+                            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(devices, key = { "${it.type.name}:${it.host}:${it.port}" }) { device ->
+                                    GlassCard(modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(device.name, style = MaterialTheme.typography.titleMedium, color = SeaflowColors.TextPrimary)
+                                                Text(
+                                                    "${if (device.type == TvCandidateType.SEAFLOW_COMPANION) "SEA FLOW TV App" else "Android TV Remote v2"} · ${device.host}:${device.port}",
+                                                    color = SeaflowColors.TextMuted,
+                                                    style = MaterialTheme.typography.bodySmall
+                                                )
+                                            }
+                                            TactileButton(
+                                                text = "Pair",
+                                                enabled = !pairingBusy,
+                                                haptics = haptics,
+                                                onClick = {
+                                                    if (device.type == TvCandidateType.SEAFLOW_COMPANION) {
+                                                        startCompanionPairing(device.host, device.port, null)
+                                                    } else {
+                                                        startAtvPairing(device.host, device.name)
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextField(
+                                        value = manualHost,
+                                        onValueChange = { manualHost = it.take(120) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        label = { Text("Manual TV IP address") },
+                                        singleLine = true
+                                    )
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        TactileButton(
+                                            text = "Pair TV App",
+                                            enabled = manualHost.isNotBlank() && !pairingBusy,
+                                            haptics = haptics,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { startCompanionPairing(manualHost.trim(), CompanionConstants.DEFAULT_PORT, null) }
+                                        )
+                                        TactileButton(
+                                            text = "ATV Remote",
+                                            enabled = manualHost.isNotBlank() && !pairingBusy,
+                                            filled = false,
+                                            haptics = haptics,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { startAtvPairing(manualHost.trim(), manualHost.trim()) }
+                                        )
+                                    }
+                                }
+                            }
+                            if (hasAnySaved) {
+                                TextButton(onClick = { stage = "connected" }) { Text("Back to paired TVs") }
                             }
                         }
-                    }
 
-                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(devices, key = { "${it.type.name}:${it.host}:${it.port}" }) { device ->
-                            Card(
-                                colors = CardDefaults.cardColors(containerColor = SeaflowColors.OceanSurface),
-                                shape = RoundedCornerShape(16.dp)
-                            ) {
-                                Row(
-                                    Modifier.fillMaxWidth().padding(14.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                        "pair_companion_sas" -> {
+                            val handle = companionPairingHandle
+                            if (handle == null) {
+                                stage = "discover"
+                            } else {
+                                Column(
+                                    Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+                                    horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(device.name, style = MaterialTheme.typography.titleMedium)
+                                    Text("Verify Security Code", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "Confirm this 6-digit code matches ${handle.tvDeviceName}, then tap Confirm on BOTH devices.",
+                                        color = SeaflowColors.TextMuted
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(24.dp),
+                                        color = SeaflowColors.ElevatedPanel,
+                                        border = BorderStroke(2.dp, SeaflowColors.Cyan)
+                                    ) {
                                         Text(
-                                            "${if (device.type == TvCandidateType.SEAFLOW_COMPANION) "SEA FLOW TV Companion" else "Android TV Remote v2"}  ·  ${device.host}:${device.port}",
-                                            color = SeaflowColors.TextMuted,
+                                            text = CompanionPairingProtocol.formatCodeForDisplay(handle.verificationCode),
+                                            style = MaterialTheme.typography.displayMedium,
+                                            color = SeaflowColors.Aqua,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 36.dp, vertical = 24.dp)
+                                        )
+                                    }
+                                    Text(pairingStatus, color = SeaflowColors.AquaSoft, style = MaterialTheme.typography.bodySmall)
+                                    TactileButton(
+                                        text = if (pairingBusy) "Waiting for TV…" else "Codes Match — Pair TV",
+                                        enabled = !pairingBusy,
+                                        accent = SeaflowColors.Aqua,
+                                        haptics = haptics,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        onClick = {
+                                            pairingBusy = true
+                                            pairingStatus = "Waiting for confirmation on your TV…"
+                                            executor.execute {
+                                                try {
+                                                    val peer = handle.confirm()
+                                                    mainHandler.post {
+                                                        haptics.paired()
+                                                        pairingBusy = false
+                                                        companionPairingHandle = null
+                                                        companionPeers = companionClient.peerStore.listPeers()
+                                                        companionClient.connectPinned(peer)
+                                                        pairingStatus = "Paired securely with ${peer.deviceName}!"
+                                                        stage = "connected"
+                                                    }
+                                                } catch (error: Exception) {
+                                                    mainHandler.post {
+                                                        haptics.error()
+                                                        pairingBusy = false
+                                                        companionPairingHandle = null
+                                                        pairingStatus = error.localizedMessage ?: "Pairing failed."
+                                                        stage = "discover"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    )
+                                    TactileButton(
+                                        text = "Cancel",
+                                        filled = false,
+                                        haptics = haptics,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        onClick = {
+                                            handle.cancel()
+                                            companionPairingHandle = null
+                                            pairingStatus = "Pairing cancelled."
+                                            stage = "discover"
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        "pair_atv" -> {
+                            Column(
+                                Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)
+                            ) {
+                                Text("Verify Android TV Code", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                                Text("Enter the 6-character code displayed on $pendingTvName.", color = SeaflowColors.TextMuted)
+                                TextField(
+                                    value = atvPin,
+                                    onValueChange = { atvPin = it.uppercase().filter { c -> c in "0123456789ABCDEF" }.take(6) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = { Text("6-character TV code") },
+                                    singleLine = true
+                                )
+                                TactileButton(
+                                    text = if (pairingBusy) "Verifying…" else "Pair TV",
+                                    enabled = !pairingBusy && atvPin.length == 6,
+                                    accent = SeaflowColors.Aqua,
+                                    haptics = haptics,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = {
+                                        val session = atvPairingSession ?: return@TactileButton
+                                        val pin = atvPin
+                                        pairingBusy = true
+                                        pairingStatus = "Verifying code…"
+                                        executor.execute {
+                                            try {
+                                                session.finish(pin)
+                                                val encodedCert = Base64.getEncoder().encodeToString(session.serverCertificateDer)
+                                                mainHandler.post {
+                                                    haptics.paired()
+                                                    pairingBusy = false
+                                                    atvPairingSession = null
+                                                    atvSessionRef.set(null)
+                                                    atvSavedName = pendingTvName
+                                                    atvSavedHost = pendingTvHost
+                                                    atvSavedCert = encodedCert
+                                                    preferences.edit()
+                                                        .putString("paired_tv_name", pendingTvName)
+                                                        .putString("paired_tv_host", pendingTvHost)
+                                                        .putString("paired_tv_certificate", encodedCert)
+                                                        .apply()
+                                                    atvPin = ""
+                                                    pairingStatus = "Android TV Remote paired!"
+                                                    stage = "connected"
+                                                }
+                                            } catch (error: Exception) {
+                                                mainHandler.post {
+                                                    haptics.error()
+                                                    pairingBusy = false
+                                                    pairingStatus = error.localizedMessage ?: "Pairing failed."
+                                                }
+                                            }
+                                        }
+                                    }
+                                )
+                                Text(pairingStatus, color = SeaflowColors.TextMuted)
+                                TextButton(onClick = {
+                                    atvPairingSession?.close()
+                                    atvPairingSession = null
+                                    atvSessionRef.set(null)
+                                    stage = "discover"
+                                }) { Text("Back to discovery") }
+                            }
+                        }
+
+                        "connected" -> {
+                            Column(
+                                Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Text("Your Paired TVs", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                                TextField(
+                                    value = tvNickname,
+                                    onValueChange = { tvNickname = it.take(24) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    label = { Text("Wake nickname (default: SeaFlow)") },
+                                    singleLine = true
+                                )
+
+                                if (companionPeers.isNotEmpty()) {
+                                    Text("SEA FLOW TV COMPANION", color = SeaflowColors.Cyan, style = MaterialTheme.typography.labelLarge)
+                                    companionPeers.forEach { peer ->
+                                        GlassCard(modifier = Modifier.fillMaxWidth()) {
+                                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text(peer.deviceName, style = MaterialTheme.typography.titleMedium, color = SeaflowColors.TextPrimary)
+                                                Text(
+                                                    "${peer.lastHost}:${peer.lastPort} · FP ${peer.fingerprintSha256.take(12).uppercase()}…",
+                                                    color = SeaflowColors.TextDim,
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    TactileButton(
+                                                        text = "Connect & Control",
+                                                        accent = SeaflowColors.Aqua,
+                                                        haptics = haptics,
+                                                        modifier = Modifier.weight(1f),
+                                                        onClick = { openUnifiedRemote(peer) }
+                                                    )
+                                                    TactileButton(
+                                                        text = "Revoke",
+                                                        filled = false,
+                                                        accent = SeaflowColors.Error,
+                                                        haptics = haptics,
+                                                        onClick = {
+                                                            companionClient.revokePeer(peer.deviceId)
+                                                            companionPeers = companionClient.peerStore.listPeers()
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (!atvSavedHost.isNullOrBlank() && !atvSavedCert.isNullOrBlank()) {
+                                    Text("ANDROID TV REMOTE V2", color = SeaflowColors.Cyan, style = MaterialTheme.typography.labelLarge)
+                                    GlassCard(modifier = Modifier.fillMaxWidth()) {
+                                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(atvSavedName ?: "Paired Android TV", style = MaterialTheme.typography.titleMedium, color = SeaflowColors.TextPrimary)
+                                            Text(atvSavedHost.orEmpty(), color = SeaflowColors.TextMuted, style = MaterialTheme.typography.bodySmall)
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                TactileButton(
+                                                    text = "Open Remote",
+                                                    haptics = haptics,
+                                                    modifier = Modifier.weight(1f),
+                                                    onClick = { openUnifiedRemote(companionPeers.firstOrNull()) }
+                                                )
+                                                TactileButton(
+                                                    text = "Forget",
+                                                    filled = false,
+                                                    accent = SeaflowColors.Error,
+                                                    haptics = haptics,
+                                                    onClick = {
+                                                        CompanionSessionHolder.atvRemoteClient?.close()
+                                                        CompanionSessionHolder.atvRemoteClient = null
+                                                        atvRemoteClient = null
+                                                        preferences.edit()
+                                                            .remove("paired_tv_host")
+                                                            .remove("paired_tv_name")
+                                                            .remove("paired_tv_certificate")
+                                                            .apply()
+                                                        atvSavedHost = null
+                                                        atvSavedName = null
+                                                        atvSavedCert = null
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                TactileButton(
+                                    text = "Pair TV via QR Code",
+                                    accent = SeaflowColors.Aqua,
+                                    haptics = haptics,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = { stage = "qr_scan" }
+                                )
+                                TactileButton(
+                                    text = "Add Another TV",
+                                    filled = false,
+                                    haptics = haptics,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = { stage = "discover" }
+                                )
+                                if (companionState.status.isNotBlank()) {
+                                    Text(companionState.status, color = SeaflowColors.TextMuted, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            StgFooter()
+                        }
+
+                        "remote" -> {
+                            TvRemoteScreen(
+                                nickname = tvNickname.ifBlank { VoiceCommandParser.DEFAULT_WAKE_NAME },
+                                atvClient = atvRemoteClient,
+                                companionClient = companionClient,
+                                atvStatus = remoteStatus,
+                                tvHost = atvSavedHost.orEmpty(),
+                                tvCertificate = atvSavedCert.orEmpty()
+                            ) {
+                                stage = "connected"
+                            }
+                        }
+
+                        "settings" -> {
+                            Column(
+                                Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Text("SEA FLOW Settings", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("VOICE IDENTITY", color = SeaflowColors.Cyan, style = MaterialTheme.typography.labelLarge)
+                                        Text("Wake phrase: “Hey $tvNickname” (also matches “sea flow” / “c flow”)", color = SeaflowColors.TextPrimary)
+                                        Text("Voice profile: Male · Deep · Confident · Indian English (en-IN)", color = SeaflowColors.TextMuted, style = MaterialTheme.typography.bodySmall)
+                                        Text("Supports English & natural Hinglish commands (e.g. “youtube kholo”, “awaz badhao”, “ruko”, “home jao”).", color = SeaflowColors.AquaSoft, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                                GlassCard(modifier = Modifier.fillMaxWidth()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("RECOGNITION & LOCK SCREEN", color = SeaflowColors.Cyan, style = MaterialTheme.typography.labelLarge)
+                                        TactileButton(
+                                            text = if (preferOffline) "Prefer offline recognition: ON" else "Prefer offline recognition: OFF",
+                                            filled = preferOffline,
+                                            haptics = haptics,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            onClick = {
+                                                preferOffline = !preferOffline
+                                                preferences.edit().putBoolean("prefer_offline_recognition", preferOffline).apply()
+                                            }
+                                        )
+                                        Text(
+                                            "Tap the big mic orb for instant Push-to-Talk without needing a wake word. Continuous wake mode uses a visible Android foreground microphone service.",
+                                            color = SeaflowColors.TextDim,
                                             style = MaterialTheme.typography.bodySmall
                                         )
                                     }
-                                    Button(
-                                        enabled = !pairingBusy,
-                                        onClick = {
-                                            if (device.type == TvCandidateType.SEAFLOW_COMPANION) {
-                                                startCompanionPairing(device.host, device.port, null)
-                                            } else {
-                                                startAtvPairing(device.host, device.name)
-                                            }
-                                        }
-                                    ) { Text("Pair") }
                                 }
-                            }
-                        }
-                    }
-
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = SeaflowColors.OceanSurface),
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextField(
-                                value = manualHost,
-                                onValueChange = { manualHost = it.take(120) },
-                                modifier = Modifier.fillMaxWidth(),
-                                label = { Text("Manual TV IP address") },
-                                singleLine = true
-                            )
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = { startCompanionPairing(manualHost.trim(), CompanionConstants.DEFAULT_PORT, null) },
-                                    enabled = manualHost.isNotBlank() && !pairingBusy,
-                                    modifier = Modifier.weight(1f)
-                                ) { Text("Pair TV App") }
-                                OutlinedButton(
-                                    onClick = { startAtvPairing(manualHost.trim(), manualHost.trim()) },
-                                    enabled = manualHost.isNotBlank() && !pairingBusy,
-                                    modifier = Modifier.weight(1f)
-                                ) { Text("ATV Remote") }
-                            }
-                        }
-                    }
-                    if (hasAnySaved) {
-                        TextButton(onClick = { stage = "connected" }) { Text("Back to paired TVs") }
-                    }
-                }
-
-                "pair_companion_sas" -> {
-                    val handle = companionPairingHandle
-                    if (handle == null) {
-                        stage = "discover"
-                    } else {
-                        Column(
-                            Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Spacer(Modifier.padding(top = 12.dp))
-                            Text("Verify Security Code", style = MaterialTheme.typography.headlineMedium)
-                            Text(
-                                "Confirm that this 6-digit code matches the request shown on ${handle.tvDeviceName}, then tap Confirm on BOTH devices.",
-                                color = SeaflowColors.TextMuted
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(24.dp),
-                                color = SeaflowColors.ElevatedPanel,
-                                border = BorderStroke(2.dp, SeaflowColors.Cyan)
-                            ) {
-                                Text(
-                                    text = CompanionPairingProtocol.formatCodeForDisplay(handle.verificationCode),
-                                    style = MaterialTheme.typography.displayMedium,
-                                    color = SeaflowColors.Aqua,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 36.dp, vertical = 24.dp)
+                                TactileButton(
+                                    text = "Back",
+                                    filled = false,
+                                    haptics = haptics,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = { stage = if (hasAnySaved) "connected" else "welcome" }
                                 )
                             }
-                            Text(pairingStatus, color = SeaflowColors.AquaSoft, style = MaterialTheme.typography.bodySmall)
-                            Button(
-                                enabled = !pairingBusy,
-                                modifier = Modifier.fillMaxWidth(),
-                                onClick = {
-                                    pairingBusy = true
-                                    pairingStatus = "Waiting for confirmation on your TV…"
-                                    executor.execute {
-                                        try {
-                                            val peer = handle.confirm()
-                                            mainHandler.post {
-                                                pairingBusy = false
-                                                companionPairingHandle = null
-                                                companionPeers = companionClient.peerStore.listPeers()
-                                                companionClient.connectPinned(peer)
-                                                pairingStatus = "Paired securely with ${peer.deviceName}!"
-                                                stage = "connected"
-                                            }
-                                        } catch (error: Exception) {
-                                            mainHandler.post {
-                                                pairingBusy = false
-                                                companionPairingHandle = null
-                                                pairingStatus = error.localizedMessage ?: "Pairing failed."
-                                                stage = "discover"
-                                            }
-                                        }
-                                    }
-                                }
-                            ) { Text(if (pairingBusy) "Confirming on TV…" else "Codes Match — Pair TV") }
-                            OutlinedButton(
-                                modifier = Modifier.fillMaxWidth(),
-                                onClick = {
-                                    handle.cancel()
-                                    companionPairingHandle = null
-                                    pairingStatus = "Pairing cancelled."
-                                    stage = "discover"
-                                }
-                            ) { Text("Cancel") }
+                            StgFooter()
                         }
                     }
-                }
-
-                "pair_atv" -> {
-                    Text("Verify Android TV Code", style = MaterialTheme.typography.headlineMedium)
-                    Text("Enter the 6-character code displayed on $pendingTvName.", color = SeaflowColors.TextMuted)
-                    TextField(
-                        value = atvPin,
-                        onValueChange = { atvPin = it.uppercase().filter { c -> c in "0123456789ABCDEF" }.take(6) },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("6-character TV code") },
-                        singleLine = true
-                    )
-                    Button(
-                        enabled = !pairingBusy && atvPin.length == 6,
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = {
-                            val session = atvPairingSession ?: return@Button
-                            val pin = atvPin
-                            pairingBusy = true
-                            pairingStatus = "Verifying code…"
-                            executor.execute {
-                                try {
-                                    session.finish(pin)
-                                    val encodedCert = Base64.getEncoder().encodeToString(session.serverCertificateDer)
-                                    mainHandler.post {
-                                        pairingBusy = false
-                                        atvPairingSession = null
-                                        atvSessionRef.set(null)
-                                        atvSavedName = pendingTvName
-                                        atvSavedHost = pendingTvHost
-                                        atvSavedCert = encodedCert
-                                        preferences.edit()
-                                            .putString("paired_tv_name", pendingTvName)
-                                            .putString("paired_tv_host", pendingTvHost)
-                                            .putString("paired_tv_certificate", encodedCert)
-                                            .apply()
-                                        atvPin = ""
-                                        pairingStatus = "Android TV Remote paired!"
-                                        stage = "connected"
-                                    }
-                                } catch (error: Exception) {
-                                    mainHandler.post {
-                                        pairingBusy = false
-                                        pairingStatus = error.localizedMessage ?: "Pairing failed."
-                                    }
-                                }
-                            }
-                        }
-                    ) { Text(if (pairingBusy) "Verifying…" else "Pair TV") }
-                    Text(pairingStatus, color = SeaflowColors.TextMuted)
-                    TextButton(onClick = {
-                        atvPairingSession?.close()
-                        atvPairingSession = null
-                        atvSessionRef.set(null)
-                        stage = "discover"
-                    }) { Text("Back to discovery") }
-                }
-
-                "connected" -> {
-                    Column(
-                        Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text("Your Paired TVs", style = MaterialTheme.typography.headlineMedium)
-                        TextField(
-                            value = tvNickname,
-                            onValueChange = { tvNickname = it.take(24) },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Wake nickname (default: SeaFlow)") },
-                            singleLine = true
-                        )
-
-                        if (companionPeers.isNotEmpty()) {
-                            Text("SEA FLOW TV COMPANION", color = SeaflowColors.Cyan, style = MaterialTheme.typography.labelLarge)
-                            companionPeers.forEach { peer ->
-                                Card(
-                                    colors = CardDefaults.cardColors(containerColor = SeaflowColors.OceanSurface),
-                                    shape = RoundedCornerShape(18.dp)
-                                ) {
-                                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text(peer.deviceName, style = MaterialTheme.typography.titleMedium)
-                                        Text("${peer.lastHost}:${peer.lastPort}  ·  FP ${peer.fingerprintSha256.take(12).uppercase()}…", color = SeaflowColors.TextDim, style = MaterialTheme.typography.labelSmall)
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Button(
-                                                onClick = { openUnifiedRemote(peer) },
-                                                modifier = Modifier.weight(1f)
-                                            ) { Text("Connect & Control") }
-                                            OutlinedButton(onClick = {
-                                                companionClient.revokePeer(peer.deviceId)
-                                                companionPeers = companionClient.peerStore.listPeers()
-                                            }) { Text("Revoke", color = SeaflowColors.Error) }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        if (!atvSavedHost.isNullOrBlank() && !atvSavedCert.isNullOrBlank()) {
-                            Text("ANDROID TV REMOTE V2", color = SeaflowColors.Cyan, style = MaterialTheme.typography.labelLarge)
-                            Card(
-                                colors = CardDefaults.cardColors(containerColor = SeaflowColors.OceanSurface),
-                                shape = RoundedCornerShape(18.dp)
-                            ) {
-                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(atvSavedName ?: "Paired Android TV", style = MaterialTheme.typography.titleMedium)
-                                    Text(atvSavedHost.orEmpty(), color = SeaflowColors.TextMuted, style = MaterialTheme.typography.bodySmall)
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Button(
-                                            onClick = { openUnifiedRemote(companionPeers.firstOrNull()) },
-                                            modifier = Modifier.weight(1f)
-                                        ) { Text("Open Remote") }
-                                        OutlinedButton(onClick = {
-                                            CompanionSessionHolder.atvRemoteClient?.close()
-                                            CompanionSessionHolder.atvRemoteClient = null
-                                            atvRemoteClient = null
-                                            preferences.edit()
-                                                .remove("paired_tv_host")
-                                                .remove("paired_tv_name")
-                                                .remove("paired_tv_certificate")
-                                                .apply()
-                                            atvSavedHost = null
-                                            atvSavedName = null
-                                            atvSavedCert = null
-                                        }) { Text("Forget", color = SeaflowColors.Error) }
-                                    }
-                                }
-                            }
-                        }
-
-                        Button(
-                            onClick = { stage = "qr_scan" },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = SeaflowColors.Aqua)
-                        ) { Text("Pair TV via QR Code") }
-                        OutlinedButton(onClick = { stage = "discover" }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Add Another TV")
-                        }
-                        if (companionState.status.isNotBlank()) {
-                            Text(companionState.status, color = SeaflowColors.TextMuted, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                    StgFooter()
-                }
-
-                "remote" -> {
-                    TvRemoteScreen(
-                        nickname = tvNickname.ifBlank { VoiceCommandParser.DEFAULT_WAKE_NAME },
-                        atvClient = atvRemoteClient,
-                        companionClient = companionClient,
-                        atvStatus = remoteStatus,
-                        tvHost = atvSavedHost.orEmpty(),
-                        tvCertificate = atvSavedCert.orEmpty()
-                    ) {
-                        stage = "connected"
-                    }
-                }
-
-                "settings" -> {
-                    Column(
-                        Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text("SEA FLOW Settings", style = MaterialTheme.typography.headlineMedium)
-                        Card(colors = CardDefaults.cardColors(containerColor = SeaflowColors.OceanSurface), shape = RoundedCornerShape(18.dp)) {
-                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("VOICE IDENTITY", color = SeaflowColors.Cyan, style = MaterialTheme.typography.labelLarge)
-                                Text("Wake phrase: “Hey $tvNickname”", style = MaterialTheme.typography.bodyMedium)
-                                Text("Voice profile: Male · Deep · Confident · Indian English (en-IN)", color = SeaflowColors.TextMuted, style = MaterialTheme.typography.bodySmall)
-                                Text("Exact voice timbre depends on voices installed in your device's Android TTS engine. When linked to SEA FLOW TV, phone-synthesized audio is streamed to the TV for matching playback.", color = SeaflowColors.TextDim, style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                        Card(colors = CardDefaults.cardColors(containerColor = SeaflowColors.OceanSurface), shape = RoundedCornerShape(18.dp)) {
-                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("RECOGNITION & LOCK SCREEN", color = SeaflowColors.Cyan, style = MaterialTheme.typography.labelLarge)
-                                OutlinedButton(
-                                    onClick = {
-                                        preferOffline = !preferOffline
-                                        preferences.edit().putBoolean("prefer_offline_recognition", preferOffline).apply()
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(if (preferOffline) "Prefer offline recognition: ON" else "Prefer offline recognition: OFF")
-                                }
-                                Text(
-                                    "Android limits background microphone startup and does not provide an always-on low-power wake-word engine to third-party apps. Start listening from SEA FLOW so Android keeps a visible microphone foreground service while locked.",
-                                    color = SeaflowColors.TextDim,
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                        }
-                        OutlinedButton(
-                            onClick = { stage = if (hasAnySaved) "connected" else "welcome" },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("Back") }
-                    }
-                    StgFooter()
                 }
             }
         }
@@ -783,7 +863,7 @@ private fun SeaflowMobileApp(context: Context) {
 
 @Composable
 private fun SetupStep(number: String, title: String, detail: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Text(number, color = SeaflowColors.Cyan, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Column {
             Text(title, style = MaterialTheme.typography.titleMedium, color = SeaflowColors.TextPrimary)

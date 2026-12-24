@@ -74,17 +74,17 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/feature/seaflow-ecosystem'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: seaflow-v0.4.0-preview
-          name: SEA FLOW v0.4.0 Preview — Mobile & Android TV APKs
+          tag_name: seaflow-v0.5.0-preview
+          name: SEA FLOW v0.5.0 Fixed — Mobile & Android TV APKs
           body: |
-            Direct APK downloads built from `feature/seaflow-ecosystem` (PR #5).
+            Major fix build from `feature/seaflow-ecosystem` (PR #5):
+            - Fixed `NetworkOnMainThreadException` in Android TV Remote v2 commands & voice control
+            - Fixed AndroidKeyStore multi-alias TLS collision (`SingleAliasX509KeyManager`)
+            - Added 1-tap glowing Push-to-Talk Voice Orb (no wake-word friction) + Hinglish & fuzzy ASR wake matching
+            - Added real haptic feedback engine (`SeaflowHaptics`), animated `OceanBackground`, circular D-pad wheel, D-pad focus glow/scale on TV, live Ping latency (`ms`), QR expiry progress bar, TV live activity feed, and TV Voice self-test
 
-            - **`seaflow-mobile-debug.apk`** — Installable SEA FLOW Mobile (`com.seaflow.remote`)
-            - **`seaflow-tv-debug.apk`** — Installable SEA FLOW TV (`com.seaflow.tv`)
-            - **`seaflow-mobile-release-unsigned.apk`** — Unsigned release APK (requires keystore signing before install)
-            - **`seaflow-tv-release-unsigned.apk`** — Unsigned release APK (requires keystore signing before install)
-
-            All unit tests passed in CI. Physical phone-to-TV verification is still pending.
+            - **`seaflow-mobile-debug.apk`** — Installable SEA FLOW Mobile v0.5.0 (`com.seaflow.remote`)
+            - **`seaflow-tv-debug.apk`** — Installable SEA FLOW TV v0.3.0 (`com.seaflow.tv`)
           prerelease: true
           draft: false
           make_latest: false

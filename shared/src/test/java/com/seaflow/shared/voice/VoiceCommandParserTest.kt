@@ -57,4 +57,29 @@ class VoiceCommandParserTest {
         val unknown = VoiceCommandParser.parse("do a backflip")
         assertTrue(unknown is ParsedCommand.Unknown)
     }
+
+    @Test
+    fun acceptsFuzzyAsrWakeSpellings() {
+        assertEquals("open youtube", VoiceCommandParser.extractCommand("Hey c flow open YouTube", "SeaFlow"))
+        assertEquals("volume up", VoiceCommandParser.extractCommand("Hey see flow, volume up", "SeaFlow"))
+        assertEquals("pause", VoiceCommandParser.extractCommand("Ok c-flow pause", "SeaFlow"))
+    }
+
+    @Test
+    fun parsesHinglishAndDirectPushToTalkCommands() {
+        val ytHinglish = VoiceCommandParser.parse("youtube kholo") as ParsedCommand.LaunchApp
+        assertEquals("youtube", ytHinglish.appQuery)
+        assertEquals("https://www.youtube.com", ytHinglish.fallbackUrl)
+
+        val bareApp = VoiceCommandParser.parse("netflix") as ParsedCommand.LaunchApp
+        assertEquals("netflix", bareApp.appQuery)
+
+        assertEquals(VolumeAction.UP, (VoiceCommandParser.parse("awaz badhao") as ParsedCommand.VolumeCommand).action)
+        assertEquals(VolumeAction.DOWN, (VoiceCommandParser.parse("volume kam") as ParsedCommand.VolumeCommand).action)
+        assertEquals(VolumeAction.MUTE, (VoiceCommandParser.parse("chup karo") as ParsedCommand.VolumeCommand).action)
+        assertEquals(MediaAction.PAUSE, (VoiceCommandParser.parse("ruko") as ParsedCommand.MediaCommand).action)
+        assertEquals(VoiceCommandParser.KEY_HOME, (VoiceCommandParser.parse("home jao") as ParsedCommand.KeyAction).keyCode)
+        assertEquals(VoiceCommandParser.KEY_BACK, (VoiceCommandParser.parse("piche jao") as ParsedCommand.KeyAction).keyCode)
+        assertEquals("open youtube", VoiceCommandParser.stripOptionalWakePhrase("open YouTube", "SeaFlow"))
+    }
 }

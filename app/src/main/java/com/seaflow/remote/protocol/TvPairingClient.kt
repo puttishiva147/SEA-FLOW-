@@ -20,9 +20,8 @@ internal class TvPairingClient(private val context: Context) {
     fun begin(host: String): PairingSession {
         val identity = TvClientIdentity(context.applicationContext)
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val keyManagers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
-            init(keyStore, null)
-        }.keyManagers
+        val keyManagers = com.seaflow.shared.protocol.SingleAliasX509KeyManager
+            .wrapForAlias(keyStore, TvClientIdentity.ALIAS)
 
         val peerCertificate = AtomicReference<X509Certificate?>()
         val trustManager = object : javax.net.ssl.X509TrustManager {

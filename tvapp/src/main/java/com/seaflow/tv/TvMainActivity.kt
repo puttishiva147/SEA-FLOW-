@@ -12,14 +12,19 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,15 +34,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -45,18 +45,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.seaflow.shared.protocol.CompanionConstants
 import com.seaflow.shared.protocol.CompanionPairingProtocol
 import com.seaflow.shared.protocol.QrCodeGenerator
+import com.seaflow.shared.ui.ConnectionPill
 import com.seaflow.shared.ui.GlassAssistantPanel
+import com.seaflow.shared.ui.GlassCard
+import com.seaflow.shared.ui.OceanBackground
 import com.seaflow.shared.ui.SeaflowColors
 import com.seaflow.shared.ui.SeaflowTheme
 import com.seaflow.shared.ui.StgFooter
+import com.seaflow.shared.ui.TactileButton
 
 class TvMainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -87,18 +93,18 @@ private fun TvCompanionScreen() {
 
     val qrBitmap: Bitmap? = remember(state.qrUri) {
         if (state.qrUri.isBlank()) null
-        else runCatching { QrCodeGenerator.encodeToBitmap(state.qrUri, sizePx = 420) }.getOrNull()
+        else runCatching { QrCodeGenerator.encodeToBitmap(state.qrUri, sizePx = 480) }.getOrNull()
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = SeaflowColors.DeepNavy
-    ) {
+    val expiryProgress = (state.pairingRemainingSeconds.toFloat() / CompanionConstants.PAIRING_EXPIRY_SECONDS.toFloat())
+        .coerceIn(0f, 1f)
+
+    OceanBackground(activeGlow = state.assistant.state.isActiveOverlayState || state.connectedPhoneName != null) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 36.dp, vertical = 24.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 36.dp, vertical = 22.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Header
+            // Top bar with animated connection pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -111,82 +117,93 @@ private fun TvCompanionScreen() {
                     Image(
                         painter = painterResource(com.seaflow.shared.R.drawable.ic_seaflow_logo),
                         contentDescription = "SEA FLOW logo",
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.size(50.dp)
                     )
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row {
                             Text("SEA ", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = SeaflowColors.TextPrimary)
                             Text("FLOW", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = SeaflowColors.Cyan)
                             Text("  TV", style = MaterialTheme.typography.headlineSmall, color = SeaflowColors.TextMuted)
                         }
                         Text(
-                            text = if (state.connectedPhoneName != null) {
-                                "Connected to ${state.connectedPhoneName}  ·  mTLS encrypted"
-                            } else {
-                                "${state.mdnsStatus}  ·  ${state.localIp}:${state.port}"
-                            },
-                            color = if (state.connectedPhoneName != null) SeaflowColors.Success else SeaflowColors.TextMuted,
+                            text = "${state.mdnsStatus}  ·  ${state.localIp.ifBlank { "Waiting for Wi-Fi" }}:${state.port}",
+                            color = SeaflowColors.TextMuted,
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
                 }
-                Text(
-                    text = state.lastStatus,
-                    color = SeaflowColors.AquaSoft,
-                    style = MaterialTheme.typography.labelLarge
+                ConnectionPill(
+                    label = if (state.connectedPhoneName != null) {
+                        "CONNECTED · ${state.connectedPhoneName}"
+                    } else if (state.serverRunning) {
+                        "READY TO PAIR"
+                    } else {
+                        "STARTING…"
+                    },
+                    color = if (state.connectedPhoneName != null) SeaflowColors.Success
+                    else if (state.serverRunning) SeaflowColors.Cyan
+                    else SeaflowColors.Warning
                 )
             }
 
-            // Incoming pairing confirmation banner (requires explicit user confirmation on TV!)
-            state.pendingPair?.let { pending ->
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    color = SeaflowColors.ElevatedPanel,
-                    border = BorderStroke(2.dp, SeaflowColors.Cyan)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(20.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+            // Animated incoming pairing confirmation modal
+            AnimatedVisibility(
+                visible = state.pendingPair != null,
+                enter = fadeIn() + scaleIn(initialScale = 0.94f),
+                exit = fadeOut() + scaleOut(targetScale = 0.94f)
+            ) {
+                state.pendingPair?.let { pending ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(22.dp),
+                        color = SeaflowColors.ElevatedPanel,
+                        border = BorderStroke(2.5.dp, SeaflowColors.Aqua)
                     ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("PAIRING REQUEST", color = SeaflowColors.Cyan, style = MaterialTheme.typography.labelLarge)
-                            Text(
-                                "Confirm code for ${pending.phoneDeviceName}",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = SeaflowColors.TextPrimary
-                            )
-                            Text(
-                                CompanionPairingProtocol.formatCodeForDisplay(pending.verificationCode),
-                                style = MaterialTheme.typography.displaySmall,
-                                color = SeaflowColors.Aqua,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Button(
-                                onClick = { TvCompanionServerService.instance?.decidePendingPairing(true) },
-                                colors = ButtonDefaults.buttonColors(containerColor = SeaflowColors.Aqua)
-                            ) {
-                                Text("Confirm Pair")
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(22.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("PAIRING REQUEST", color = SeaflowColors.Aqua, style = MaterialTheme.typography.labelLarge)
+                                Text(
+                                    "Confirm this code matches ${pending.phoneDeviceName}",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = SeaflowColors.TextPrimary
+                                )
+                                Text(
+                                    CompanionPairingProtocol.formatCodeForDisplay(pending.verificationCode),
+                                    style = MaterialTheme.typography.displayMedium,
+                                    color = SeaflowColors.Cyan,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
                             }
-                            OutlinedButton(
-                                onClick = { TvCompanionServerService.instance?.decidePendingPairing(false) }
-                            ) {
-                                Text("Reject")
+                            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                TactileButton(
+                                    text = "Confirm Pair",
+                                    accent = SeaflowColors.Aqua,
+                                    fontSizeSp = 15f,
+                                    onClick = { TvCompanionServerService.instance?.decidePendingPairing(true) }
+                                )
+                                TactileButton(
+                                    text = "Reject",
+                                    filled = false,
+                                    accent = SeaflowColors.Error,
+                                    fontSizeSp = 15f,
+                                    onClick = { TvCompanionServerService.instance?.decidePendingPairing(false) }
+                                )
                             }
                         }
                     }
                 }
             }
 
-            // Main two-column TV layout
+            // Main two-column Leanback dashboard
             Row(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(24.dp)
             ) {
-                // Left column: Synchronized Glass Assistant Panel + TV Mic & Permissions
+                // Left: Glass Assistant + Quick Diagnostics + Live Command Feed
                 Column(
                     modifier = Modifier.weight(1.2f).fillMaxHeight().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -197,36 +214,34 @@ private fun TvCompanionScreen() {
                         wakePhrase = "Hey SeaFlow"
                     )
 
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = SeaflowColors.OceanSurface),
-                        shape = RoundedCornerShape(20.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text("TV MICROPHONE & AUDIO", color = SeaflowColors.Cyan, style = MaterialTheme.typography.labelLarge)
+                    GlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("TV CONTROLS & SELF-TEST", color = SeaflowColors.Cyan, style = MaterialTheme.typography.labelLarge)
                             Text(
-                                text = when {
-                                    state.tvMicCapturing && state.tvMicMuted -> "TV Mic: ACTIVE (MUTED)"
-                                    state.tvMicCapturing -> "TV Mic: LIVE  ·  Streaming encrypted PCM16"
-                                    else -> "TV Mic: OFF (Enable only when you want TV listening)"
-                                },
-                                color = if (state.tvMicCapturing && !state.tvMicMuted) SeaflowColors.Success else SeaflowColors.TextMuted,
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Text(
-                                text = "Hardware FX: NS ${yn(state.tvEffects.noiseSuppressor)}  ·  AEC ${yn(state.tvEffects.echoCanceler)}  ·  AGC ${yn(state.tvEffects.automaticGainControl)}",
-                                color = SeaflowColors.TextDim,
+                                text = "Voice: ${state.voiceProfileName}",
+                                color = SeaflowColors.TextMuted,
                                 style = MaterialTheme.typography.bodySmall
                             )
                             Text(
-                                text = "Voice identity: ${state.voiceProfileName}",
+                                text = "TV Mic: ${
+                                    when {
+                                        state.tvMicCapturing && state.tvMicMuted -> "ACTIVE (MUTED)"
+                                        state.tvMicCapturing -> "LIVE · Streaming PCM16"
+                                        else -> "OFF"
+                                    }
+                                }  ·  NS ${yn(state.tvEffects.noiseSuppressor)}  ·  AEC ${yn(state.tvEffects.echoCanceler)}  ·  AGC ${yn(state.tvEffects.automaticGainControl)}",
                                 color = SeaflowColors.TextDim,
                                 style = MaterialTheme.typography.bodySmall
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Button(
+                                TactileButton(
+                                    text = "Test Voice",
+                                    accent = SeaflowColors.Aqua,
+                                    onClick = { TvCompanionServerService.instance?.testAssistantVoice() }
+                                )
+                                TactileButton(
+                                    text = if (state.tvMicCapturing) "Stop TV Mic" else "Enable TV Mic",
+                                    filled = false,
                                     onClick = {
                                         val granted = ContextCompat.checkSelfPermission(
                                             context,
@@ -238,78 +253,84 @@ private fun TvCompanionScreen() {
                                             micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                         }
                                     }
-                                ) {
-                                    Text(if (state.tvMicCapturing) "Stop TV Mic" else "Enable TV Mic")
-                                }
+                                )
                                 if (state.tvMicCapturing) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            TvCompanionServerService.instance?.setTvMicMuted(!state.tvMicMuted)
-                                        }
-                                    ) {
-                                        Text(if (state.tvMicMuted) "Unmute Mic" else "Mute Mic")
-                                    }
+                                    TactileButton(
+                                        text = if (state.tvMicMuted) "Unmute Mic" else "Mute Mic",
+                                        filled = false,
+                                        accent = SeaflowColors.Warning,
+                                        onClick = { TvCompanionServerService.instance?.setTvMicMuted(!state.tvMicMuted) }
+                                    )
                                 }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                TactileButton(
+                                    text = if (state.accessibilityEnabled) "Accessibility: ON" else "Enable Accessibility",
+                                    filled = false,
+                                    accent = if (state.accessibilityEnabled) SeaflowColors.Success else SeaflowColors.Cyan,
+                                    onClick = { runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } }
+                                )
+                                TactileButton(
+                                    text = if (state.overlayPermissionGranted) "Overlay: ON" else "Enable Overlay",
+                                    filled = false,
+                                    accent = if (state.overlayPermissionGranted) SeaflowColors.Success else SeaflowColors.Cyan,
+                                    onClick = {
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(
+                                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                    Uri.parse("package:${context.packageName}")
+                                                )
+                                            )
+                                        }
+                                    }
+                                )
                             }
                         }
                     }
 
-                    // Optional system helpers row
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = SeaflowColors.OceanSurface),
-                        shape = RoundedCornerShape(20.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text("OPTIONAL TV HELPERS", color = SeaflowColors.Cyan, style = MaterialTheme.typography.labelLarge)
-                            Text(
-                                "Accessibility: ${if (state.accessibilityEnabled) "ENABLED (Back/DPad/Text active)" else "Optional — enable for Back/DPad"}  ·  Overlay: ${if (state.overlayPermissionGranted) "ENABLED" else "Optional"}",
-                                color = SeaflowColors.TextMuted,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                OutlinedButton(onClick = {
-                                    runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-                                }) { Text("Accessibility") }
-                                OutlinedButton(onClick = {
-                                    runCatching {
-                                        context.startActivity(
-                                            Intent(
-                                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                                Uri.parse("package:${context.packageName}")
-                                            )
-                                        )
-                                    }
-                                }) { Text("Overlay Permission") }
+                    // Live Activity Feed so user immediately sees real commands arriving on TV!
+                    GlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("LIVE TV ACTIVITY FEED", color = SeaflowColors.AquaSoft, style = MaterialTheme.typography.labelLarge)
+                            if (state.recentEvents.isEmpty()) {
+                                Text(
+                                    "Commands received from SEA FLOW Mobile will appear here instantly.",
+                                    color = SeaflowColors.TextDim,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            } else {
+                                state.recentEvents.forEach { line ->
+                                    Text(line, color = SeaflowColors.TextPrimary, style = MaterialTheme.typography.bodySmall)
+                                }
                             }
                         }
                     }
                 }
 
-                // Right column: Live Pairing QR + Paired Phones + Revoke
+                // Right: Live QR Reticle + Countdown + Paired Phones
                 Column(
-                    modifier = Modifier.weight(0.95f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                    modifier = Modifier.weight(0.9f).fillMaxHeight().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = SeaflowColors.OceanSurface),
-                        shape = RoundedCornerShape(20.dp)
+                    GlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        borderColor = SeaflowColors.Cyan.copy(alpha = 0.55f),
+                        contentPadding = PaddingValues(20.dp)
                     ) {
                         Column(
-                            modifier = Modifier.fillMaxWidth().padding(18.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text("SCAN WITH SEA FLOW MOBILE", color = SeaflowColors.Cyan, style = MaterialTheme.typography.labelLarge)
                             if (qrBitmap != null) {
                                 Box(
                                     modifier = Modifier
-                                        .size(196.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(androidx.compose.ui.graphics.Color.White)
-                                        .padding(10.dp),
+                                        .size(210.dp)
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(Color.White)
+                                        .padding(12.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Image(
@@ -319,36 +340,34 @@ private fun TvCompanionScreen() {
                                     )
                                 }
                             }
+                            LinearProgressIndicator(
+                                progress = { expiryProgress },
+                                modifier = Modifier
+                                    .fillMaxWidth(0.85f)
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(99.dp)),
+                                color = if (state.pairingRemainingSeconds < 30) SeaflowColors.Warning else SeaflowColors.Aqua,
+                                trackColor = Color(0x33405568)
+                            )
                             Text(
-                                text = "One-time session expires in ${state.pairingRemainingSeconds}s  ·  No reusable secrets",
+                                text = "One-time QR expires in ${state.pairingRemainingSeconds}s  ·  IP ${state.localIp.ifBlank { "Check Wi-Fi" }}:${state.port}",
                                 color = SeaflowColors.TextMuted,
                                 style = MaterialTheme.typography.bodySmall
                             )
-                            Text(
-                                text = "Manual IP: ${state.localIp.ifBlank { "Check Wi-Fi" }}:${state.port}",
-                                color = SeaflowColors.AquaSoft,
-                                style = MaterialTheme.typography.labelMedium
+                            TactileButton(
+                                text = "Refresh QR Code",
+                                filled = false,
+                                onClick = { TvCompanionServerService.instance?.refreshQrSession(forceRotate = true) }
                             )
-                            OutlinedButton(onClick = {
-                                TvCompanionServerService.instance?.refreshQrSession(forceRotate = true)
-                            }) {
-                                Text("Refresh QR Code")
-                            }
                         }
                     }
 
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = SeaflowColors.OceanSurface),
-                        shape = RoundedCornerShape(20.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                    GlassCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("PAIRED PHONES (${state.pairedPeers.size})", color = SeaflowColors.Cyan, style = MaterialTheme.typography.labelLarge)
                             if (state.pairedPeers.isEmpty()) {
                                 Text(
-                                    "No phones paired yet. Scan the QR code above from SEA FLOW Mobile.",
+                                    "No phones paired yet. Open SEA FLOW Mobile and scan the QR code above.",
                                     color = SeaflowColors.TextMuted,
                                     style = MaterialTheme.typography.bodySmall
                                 )
@@ -367,11 +386,13 @@ private fun TvCompanionScreen() {
                                                 color = SeaflowColors.TextDim
                                             )
                                         }
-                                        TextButton(onClick = {
-                                            TvCompanionServerService.instance?.revokePeer(peer.deviceId)
-                                        }) {
-                                            Text("Revoke", color = SeaflowColors.Error)
-                                        }
+                                        TactileButton(
+                                            text = "Revoke",
+                                            filled = false,
+                                            accent = SeaflowColors.Error,
+                                            fontSizeSp = 12f,
+                                            onClick = { TvCompanionServerService.instance?.revokePeer(peer.deviceId) }
+                                        )
                                     }
                                 }
                             }

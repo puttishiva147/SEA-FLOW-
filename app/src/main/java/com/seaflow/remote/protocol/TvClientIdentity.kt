@@ -13,18 +13,17 @@ import javax.security.auth.x500.X500Principal
 
 /** Persistent RSA client identity. The private key remains inside AndroidKeyStore. */
 internal class TvClientIdentity(context: Context) {
-    private val alias = "seaflow-tv-remote-client"
     private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     init {
-        if (!store.containsAlias(alias)) createIdentity(context)
+        if (!store.containsAlias(ALIAS)) createIdentity(context)
     }
 
     val certificate: X509Certificate
-        get() = store.getCertificate(alias) as X509Certificate
+        get() = store.getCertificate(ALIAS) as X509Certificate
 
     val privateKey: PrivateKey
-        get() = store.getKey(alias, null) as PrivateKey
+        get() = store.getKey(ALIAS, null) as PrivateKey
 
     @Suppress("DEPRECATION")
     private fun createIdentity(context: Context) {
@@ -32,7 +31,7 @@ internal class TvClientIdentity(context: Context) {
         val end = Calendar.getInstance().apply { add(Calendar.YEAR, 10) }
         val subject = X500Principal("CN=SEAFLOW-${UUID.randomUUID()}")
         val spec = KeyPairGeneratorSpec.Builder(context)
-            .setAlias(alias)
+            .setAlias(ALIAS)
             .setSubject(subject)
             .setSerialNumber(BigInteger.valueOf(System.currentTimeMillis()))
             .setStartDate(start.time)
@@ -42,5 +41,9 @@ internal class TvClientIdentity(context: Context) {
             initialize(spec)
             generateKeyPair()
         }
+    }
+
+    companion object {
+        const val ALIAS = "seaflow-tv-remote-client"
     }
 }

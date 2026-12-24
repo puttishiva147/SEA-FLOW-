@@ -1,16 +1,23 @@
 package com.seaflow.remote.protocol
 
 import android.content.Context
+import com.seaflow.shared.protocol.SingleAliasX509KeyManager
 import java.net.InetSocketAddress
 import java.security.KeyStore
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509TrustManager
 
+/**
+ * Android TV Remote v2 client (:6466) with:
+ * - Explicit AndroidKeyStore alias selection (never collides with Companion identity)
+ * - Dedicated background sendExecutor (eliminates NetworkOnMainThreadException!)
+ * - Clean async result callbacks and connection-state visibility
+ */
 internal class TvRemoteClient(
     context: Context,
     host: String,
@@ -22,15 +29,17 @@ internal class TvRemoteClient(
     private val socket: SSLSocket
     private val connected = AtomicBoolean(false)
     private val writeLock = Any()
+    private val sendExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "seaflow-atv-send").apply { isDaemon = true }
+    }
     private var supportedFeatures = 0L
     @Volatile private var imeCounter = 0L
     @Volatile private var imeFieldCounter = 0L
 
     init {
+        TvClientIdentity(context.applicationContext)
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val keyManagers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
-            init(store, null)
-        }.keyManagers
+        val keyManagers = SingleAliasX509KeyManager.wrapForAlias(store, TvClientIdentity.ALIAS)
         val trust = object : X509TrustManager {
             override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf(certificate)
             override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = Unit
@@ -45,17 +54,21 @@ internal class TvRemoteClient(
         try {
             socket.connect(InetSocketAddress(host, REMOTE_PORT), 8_000)
             socket.soTimeout = 15_000
-            socket.enabledProtocols = socket.supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }.toTypedArray()
+            val supported = socket.supportedProtocols.toSet()
+            socket.enabledProtocols = listOf("TLSv1.3", "TLSv1.2").filter { it in supported }.toTypedArray()
             socket.startHandshake()
             configure()
         } catch (error: Exception) {
             try { socket.close() } catch (_: Exception) { }
+            sendExecutor.shutdownNow()
             throw error
         }
         connected.set(true)
         socket.soTimeout = 0
         Thread({ readLoop() }, "seaflow-tv-reader").apply { isDaemon = true; start() }
     }
+
+    fun isConnected(): Boolean = connected.get() && !socket.isClosed
 
     private fun configure() {
         val first = ProtoWire.fields(ProtoWire.readDelimited(socket.inputStream))
@@ -70,10 +83,8 @@ internal class TvRemoteClient(
             ProtoWire.uint(3, 1) +
             ProtoWire.string(5, "com.seaflow.remote") +
             ProtoWire.string(6, "1.0.0")
-        write(ProtoWire.uint(1, supportedFeatures) + ProtoWire.message(2, deviceInfo))
+        writeBlocking(ProtoWire.uint(1, supportedFeatures) + ProtoWire.message(2, deviceInfo))
 
-        // Some TV builds emit a keep-alive immediately after configuration.
-        // Answer it and continue waiting for the actual activation message.
         val deadline = System.nanoTime() + CONFIGURE_TIMEOUT_NS
         var activated = false
         while (!activated && System.nanoTime() < deadline) {
@@ -81,7 +92,7 @@ internal class TvRemoteClient(
             val ping = frame.firstOrNull { it.number == 8 }?.data
             if (ping != null) {
                 val value = ProtoWire.fields(ping).firstOrNull { it.number == 1 }?.integer ?: 0L
-                write(ProtoWire.message(9, ProtoWire.uint(1, value)))
+                writeBlocking(ProtoWire.message(9, ProtoWire.uint(1, value)))
                 continue
             }
             if (frame.any { it.number == 2 }) {
@@ -96,28 +107,39 @@ internal class TvRemoteClient(
             )
         }
         check(activated) { "Timed out waiting for the TV to activate the remote session." }
-        write(ProtoWire.message(2, ProtoWire.uint(1, supportedFeatures)))
-        onStatus("Remote channel ready. TV capabilities: " + featureSummary(supportedFeatures))
+        writeBlocking(ProtoWire.message(2, ProtoWire.uint(1, supportedFeatures)))
+        onStatus("Connected · " + featureSummary(supportedFeatures))
     }
 
-    fun press(keyCode: Int, longPress: Boolean = false) {
-        checkReady()
+    fun press(
+        keyCode: Int,
+        longPress: Boolean = false,
+        onComplete: ((Boolean, String?) -> Unit)? = null
+    ) {
         val direction = if (longPress) 1L else 3L
         val payload = ProtoWire.uint(1, keyCode.toLong()) + ProtoWire.uint(2, direction)
-        write(ProtoWire.message(10, payload))
+        enqueueWrite(ProtoWire.message(10, payload), onComplete)
     }
 
-    fun launchAppLink(uri: String) {
-        checkReady()
-        require(uri.startsWith("https://") || uri.startsWith("http://") || uri.startsWith("intent://")) {
-            "Only web or Android intent links can be launched."
+    fun launchAppLink(
+        uri: String,
+        onComplete: ((Boolean, String?) -> Unit)? = null
+    ) {
+        if (!(uri.startsWith("https://") || uri.startsWith("http://") || uri.startsWith("intent://"))) {
+            onComplete?.invoke(false, "Only web or Android intent links can be launched.")
+            return
         }
-        write(ProtoWire.message(90, ProtoWire.string(1, uri)))
+        enqueueWrite(ProtoWire.message(90, ProtoWire.string(1, uri)), onComplete)
     }
 
-    fun sendText(text: String) {
-        checkReady()
-        require(text.isNotEmpty() && text.length <= 500) { "Text must contain 1 to 500 characters." }
+    fun sendText(
+        text: String,
+        onComplete: ((Boolean, String?) -> Unit)? = null
+    ) {
+        if (text.isEmpty() || text.length > 500) {
+            onComplete?.invoke(false, "Text must contain 1 to 500 characters.")
+            return
+        }
         val imeObject = ProtoWire.uint(1, text.length.toLong()) +
             ProtoWire.uint(2, text.length.toLong()) +
             ProtoWire.string(3, text)
@@ -125,7 +147,28 @@ internal class TvRemoteClient(
         val batch = ProtoWire.uint(1, imeCounter) +
             ProtoWire.uint(2, imeFieldCounter) +
             ProtoWire.message(3, editInfo)
-        write(ProtoWire.message(21, batch))
+        enqueueWrite(ProtoWire.message(21, batch), onComplete)
+    }
+
+    private fun enqueueWrite(message: ByteArray, onComplete: ((Boolean, String?) -> Unit)?) {
+        if (!isConnected()) {
+            onComplete?.invoke(false, "TV remote is disconnected.")
+            return
+        }
+        sendExecutor.execute {
+            try {
+                check(isConnected()) { "TV connection is closed." }
+                writeBlocking(message)
+                onComplete?.invoke(true, null)
+            } catch (error: Exception) {
+                val msg = error.localizedMessage ?: "Command send failed."
+                if (socket.isClosed) {
+                    connected.set(false)
+                    onStatus("Disconnected: $msg")
+                }
+                onComplete?.invoke(false, msg)
+            }
+        }
     }
 
     private fun readLoop() {
@@ -135,7 +178,7 @@ internal class TvRemoteClient(
                 val ping = fields.firstOrNull { it.number == 8 }?.data
                 if (ping != null) {
                     val value = ProtoWire.fields(ping).firstOrNull { it.number == 1 }?.integer ?: 0L
-                    write(ProtoWire.message(9, ProtoWire.uint(1, value)))
+                    enqueueWrite(ProtoWire.message(9, ProtoWire.uint(1, value)), null)
                 }
                 val ime = fields.firstOrNull { it.number == 20 }?.data
                 if (ime != null) {
@@ -152,32 +195,29 @@ internal class TvRemoteClient(
                 }
             }
         } catch (error: Exception) {
-            if (connected.get()) onStatus("TV remote disconnected: " + (error.localizedMessage ?: "connection lost"))
+            if (connected.get()) onStatus("Disconnected: " + (error.localizedMessage ?: "connection lost"))
             connected.set(false)
         }
     }
 
-    private fun write(message: ByteArray) {
+    private fun writeBlocking(message: ByteArray) {
         synchronized(writeLock) {
             check(!socket.isClosed) { "TV connection is closed." }
             ProtoWire.writeDelimited(socket.outputStream, message)
         }
     }
 
-    private fun checkReady() {
-        check(connected.get() && !socket.isClosed) { "Connect to your TV first." }
-    }
-
     private fun featureSummary(features: Long): String = buildList {
-        if (features and (1L shl 1) != 0L) add("navigation")
+        if (features and (1L shl 1) != 0L) add("nav")
         if (features and (1L shl 5) != 0L) add("power")
         if (features and (1L shl 6) != 0L) add("volume")
-        if (features and (1L shl 9) != 0L) add("app launch")
-    }.joinToString().ifBlank { "basic" }
+        if (features and (1L shl 9) != 0L) add("apps")
+    }.joinToString(" · ").ifBlank { "basic" }
 
     override fun close() {
         connected.set(false)
         try { socket.close() } catch (_: Exception) { }
+        sendExecutor.shutdownNow()
     }
 
     companion object {

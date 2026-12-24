@@ -82,7 +82,8 @@ data class TvCompanionUiState(
     val tvEffects: AudioEffectsStatus = AudioEffectsStatus(),
     val voiceProfileName: String = "Indian English (en-IN)",
     val accessibilityEnabled: Boolean = false,
-    val overlayPermissionGranted: Boolean = false
+    val overlayPermissionGranted: Boolean = false,
+    val recentEvents: List<String> = emptyList()
 )
 
 /**
@@ -135,9 +136,12 @@ class TvCompanionServerService : Service() {
     private val countdownRunnable = object : Runnable {
         override fun run() {
             if (!running.get()) return
+            val currentIp = NetworkUtils.getPrimaryLocalIp().orEmpty()
+            val savedIp = _uiState.value.localIp
+            val ipChanged = currentIp.isNotBlank() && (savedIp.isBlank() || savedIp == "Unavailable" || savedIp != currentIp)
             val remaining = sessionManager.currentSessionRemainingSeconds()
-            if (remaining <= 0L && activeClients.isEmpty()) {
-                refreshQrSession(forceRotate = true)
+            if (ipChanged || (remaining <= 0L && activeClients.isEmpty())) {
+                refreshQrSession(forceRotate = remaining <= 0L || savedIp != currentIp)
             } else {
                 _uiState.update {
                     it.copy(
@@ -147,7 +151,6 @@ class TvCompanionServerService : Service() {
                     )
                 }
             }
-            // Clear stale active overlay if no sync message arrived recently during disconnect.
             if (activeClients.isEmpty() && _uiState.value.assistant.state.isActiveOverlayState &&
                 System.currentTimeMillis() - lastSyncedAtMs > 12_000L
             ) {
@@ -731,8 +734,30 @@ class TvCompanionServerService : Service() {
         }
     }
 
+    fun recordEvent(line: String) {
+        val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
+        _uiState.update { st ->
+            st.copy(recentEvents = (listOf("$time  ·  $line") + st.recentEvents).take(10))
+        }
+    }
+
+    fun testAssistantVoice() {
+        val phrase = "Namaste! SEA FLOW TV is online and ready for your commands."
+        updateAssistantState {
+            it.copy(
+                state = AssistantState.SPEAKING,
+                assistantText = phrase,
+                lastAction = "Voice self-test running"
+            )
+        }
+        recordEvent("🔊 Running voice test")
+        speakFallback(phrase)
+    }
+
     private fun reportCommandResult(client: ClientSession, result: TvCommandResult) {
-        updateAssistantState { it.copy(lastAction = result.detail) }
+        val prefix = if (result.ok) "✓" else "✗"
+        recordEvent("$prefix ${result.action}: ${result.detail}")
+        updateAssistantState { it.copy(lastAction = "$prefix ${result.detail}") }
         client.sendControlSafe(
             CompanionMessage.of(CompanionConstants.MessageType.ACTION_STATUS) {
                 put("ok", result.ok)

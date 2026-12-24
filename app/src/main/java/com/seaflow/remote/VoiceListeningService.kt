@@ -23,6 +23,8 @@ import com.seaflow.shared.protocol.AssistantState
 import com.seaflow.shared.protocol.AssistantSyncSnapshot
 import com.seaflow.shared.protocol.MicSource
 import com.seaflow.shared.protocol.SeaflowMood
+import com.seaflow.shared.protocol.VolumeAction
+import com.seaflow.shared.ui.SeaflowHaptics
 import com.seaflow.shared.voice.ParsedCommand
 import com.seaflow.shared.voice.SeaflowVoiceProfile
 import com.seaflow.shared.voice.VoiceCommandParser
@@ -36,20 +38,20 @@ import java.util.Base64
 /**
  * Foreground voice assistant service for SEA FLOW Mobile.
  *
- * Uses Android's SpeechRecognizer inside an explicit user-started foreground
- * microphone service (note: Android does not expose raw always-on DSP wake-word
- * detection to ordinary apps). Features:
- * - Official wake phrase: "Hey SeaFlow" (plus natural variants)
- * - Official voice identity: Male, Deep, Confident, Professional, Indian English (en-IN)
- * - Real-time state sync with SEA FLOW TV Companion (STANDBY/WAKE/LISTENING/PROCESSING/SPEAKING/ERROR)
- * - Same-voice TTS WAV relay streamed to TV Companion when connected
- * - Echo prevention: pauses recognition while SEA FLOW is speaking
- * - Dual-channel execution: SEA FLOW TV Companion + Android TV Remote v2 fallback
+ * Supports TWO real modes:
+ * 1. Push-to-Talk (1-tap Orb): listens for ONE direct command (English or Hinglish)
+ *    without requiring a wake phrase.
+ * 2. Continuous Wake Mode: keeps listening inside a user-started foreground service
+ *    for "Hey SeaFlow" (tolerating common ASR spellings like "hey c flow" / "hey see flow").
+ *
+ * Uses async TvRemoteClient + CompanionClient (zero main-thread network calls),
+ * tactile haptics, echo prevention while speaking, and same-voice TTS WAV relay to TV.
  */
 class VoiceListeningService : Service(), RecognitionListener {
     private var recognizer: SpeechRecognizer? = null
     private var ownedRemote: TvRemoteClient? = null
     private var speaker: TextToSpeech? = null
+    private lateinit var haptics: SeaflowHaptics
     private var ttsReady = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -57,11 +59,13 @@ class VoiceListeningService : Service(), RecognitionListener {
     private var restarting = false
     private var speaking = false
     private var micMuted = false
+    private var wakeModeEnabled = false
+    private var directCommandOnce = false
+    private var offlineFallbackAttempted = false
     private var activeMic = MicSource.PHONE
     private var nickname = VoiceCommandParser.DEFAULT_WAKE_NAME
     private var recognitionLanguage = "en-IN"
     private var preferOfflineRecognition = false
-    private var voiceProfileLabel = "Indian English (en-IN)"
 
     private var utteranceStartedAt = 0L
     private var rmsTotal = 0f
@@ -72,17 +76,66 @@ class VoiceListeningService : Service(), RecognitionListener {
 
     override fun onCreate() {
         super.onCreate()
+        haptics = SeaflowHaptics(applicationContext)
         createChannel()
         initTts()
-        startForeground(NOTIFICATION_ID, buildNotification("Listening for “Hey $nickname”"))
+        startForeground(NOTIFICATION_ID, buildNotification("Ready — tap orb or say “Hey $nickname”"))
         _running.value = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        intent?.getStringExtra(EXTRA_NICKNAME)?.takeIf { it.isNotBlank() }?.let { nickname = it }
+        intent?.getStringExtra(EXTRA_LANGUAGE)?.takeIf { it.isNotBlank() }?.let { recognitionLanguage = it }
+        if (intent?.hasExtra(EXTRA_PREFER_OFFLINE) == true) {
+            preferOfflineRecognition = intent.getBooleanExtra(EXTRA_PREFER_OFFLINE, false)
+        }
+
         when (intent?.action) {
             ACTION_STOP -> {
+                wakeModeEnabled = false
+                directCommandOnce = false
+                _wakeMode.value = false
                 stopSelf()
                 return START_NOT_STICKY
+            }
+            ACTION_PUSH_TO_TALK -> {
+                ensureFallbackRemote(intent)
+                if (!ensureRecognizer()) return START_NOT_STICKY
+                directCommandOnce = true
+                micMuted = false
+                updateSnapshot { it.copy(micMuted = false, partialTranscript = "") }
+                if (speaking) {
+                    runCatching { speaker?.stop() }
+                    speaking = false
+                }
+                if (listening) {
+                    pauseRecognition()
+                }
+                haptics.listeningStart()
+                syncState(AssistantState.WAKE)
+                mainHandler.postDelayed({ startRecognition() }, 80L)
+                return START_STICKY
+            }
+            ACTION_START_WAKE_MODE -> {
+                ensureFallbackRemote(intent)
+                if (!ensureRecognizer()) return START_NOT_STICKY
+                wakeModeEnabled = true
+                _wakeMode.value = true
+                micMuted = false
+                updateSnapshot { it.copy(micMuted = false) }
+                haptics.wake()
+                updateNotification("Listening for “Hey $nickname”")
+                if (!listening && !speaking) startRecognition()
+                return START_STICKY
+            }
+            ACTION_STOP_WAKE_MODE -> {
+                wakeModeEnabled = false
+                directCommandOnce = false
+                _wakeMode.value = false
+                pauseRecognition()
+                syncState(AssistantState.STANDBY)
+                updateNotification("Wake mode paused — tap orb to speak")
+                return START_STICKY
             }
             ACTION_SET_MUTE -> {
                 micMuted = intent.getBooleanExtra(EXTRA_MUTED, false)
@@ -91,7 +144,7 @@ class VoiceListeningService : Service(), RecognitionListener {
                     micMuted
                 )
                 updateSnapshot { it.copy(micMuted = micMuted, activeMic = if (micMuted) MicSource.MUTED else activeMic) }
-                if (micMuted) pauseRecognition() else scheduleRestart(250)
+                if (micMuted) pauseRecognition() else if (wakeModeEnabled) scheduleRestart(250)
                 return START_STICKY
             }
             ACTION_SELECT_MIC -> {
@@ -100,25 +153,34 @@ class VoiceListeningService : Service(), RecognitionListener {
                 micMuted = source == MicSource.MUTED
                 CompanionSessionHolder.companionClient?.selectMic(source, micMuted)
                 updateSnapshot { it.copy(activeMic = source, micMuted = micMuted) }
-                if (micMuted) pauseRecognition() else scheduleRestart(250)
+                if (micMuted) pauseRecognition() else if (wakeModeEnabled) scheduleRestart(250)
                 return START_STICKY
             }
             ACTION_TRIGGER_PROMPT -> {
+                ensureFallbackRemote(intent)
                 val commandText = intent.getStringExtra(EXTRA_TEXT).orEmpty()
                 if (commandText.isNotBlank()) {
-                    handleParsedCommand(commandText)
+                    val stripped = VoiceCommandParser.stripOptionalWakePhrase(commandText, nickname)
+                    updateSnapshot { it.copy(finalTranscript = commandText, partialTranscript = "") }
+                    CompanionSessionHolder.companionClient?.syncFinalTranscript(commandText)
+                    handleParsedCommand(stripped)
                 }
                 return START_STICKY
             }
         }
 
+        // Default start: enable wake mode cleanly
+        ensureFallbackRemote(intent)
+        if (!ensureRecognizer()) return START_NOT_STICKY
+        wakeModeEnabled = true
+        _wakeMode.value = true
+        if (!micMuted && !listening && !speaking) startRecognition()
+        return START_STICKY
+    }
+
+    private fun ensureFallbackRemote(intent: Intent?) {
         val host = intent?.getStringExtra(EXTRA_HOST)
         val cert = intent?.getStringExtra(EXTRA_CERT)
-        nickname = intent?.getStringExtra(EXTRA_NICKNAME)?.takeIf { it.isNotBlank() } ?: nickname
-        recognitionLanguage = intent?.getStringExtra(EXTRA_LANGUAGE)?.takeIf { it.isNotBlank() } ?: recognitionLanguage
-        preferOfflineRecognition = intent?.getBooleanExtra(EXTRA_PREFER_OFFLINE, false) ?: preferOfflineRecognition
-
-        // Connect fallback Android TV Remote v2 channel if credentials were supplied and none is live.
         if (CompanionSessionHolder.atvRemoteClient == null && ownedRemote == null &&
             !host.isNullOrBlank() && !cert.isNullOrBlank()
         ) {
@@ -128,27 +190,28 @@ class VoiceListeningService : Service(), RecognitionListener {
                         emit(ACTION_STATE, status)
                     }
                     ownedRemote = connected
-                    emit(ACTION_STATE, "Background Android TV Remote ready")
+                    emit(ACTION_STATE, "Android TV Remote ready")
                 } catch (error: Exception) {
-                    emit(ACTION_ERROR, "Background TV connection failed: ${error.localizedMessage ?: "unknown error"}")
+                    emit(ACTION_ERROR, "TV remote link failed: ${error.localizedMessage ?: "unknown error"}")
                 }
             }.start()
         }
+    }
 
+    private fun ensureRecognizer(): Boolean {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            val msg = "Speech recognition service is unavailable on this device."
+            val msg = "Speech recognition service is unavailable on this phone."
+            haptics.error()
             emit(ACTION_ERROR, msg)
             updateSnapshot { it.copy(state = AssistantState.ERROR, assistantText = msg) }
-            stopSelf()
-            return START_NOT_STICKY
+            return false
         }
         if (recognizer == null) {
             recognizer = SpeechRecognizer.createSpeechRecognizer(this).also {
                 it.setRecognitionListener(this)
             }
-            if (!micMuted) startRecognition()
         }
-        return START_STICKY
+        return true
     }
 
     private fun initTts() {
@@ -156,7 +219,7 @@ class VoiceListeningService : Service(), RecognitionListener {
             if (status == TextToSpeech.SUCCESS) {
                 speaker?.let { engine ->
                     ttsReady = true
-                    voiceProfileLabel = SeaflowVoiceProfile.applyTo(engine, SeaflowMood.NEUTRAL)
+                    SeaflowVoiceProfile.applyTo(engine, SeaflowMood.NEUTRAL)
                     engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(id: String?) {
                             speaking = true
@@ -169,7 +232,7 @@ class VoiceListeningService : Service(), RecognitionListener {
                             } else {
                                 speaking = false
                                 syncState(AssistantState.STANDBY)
-                                scheduleRestart(400)
+                                if (wakeModeEnabled && !micMuted) scheduleRestart(400)
                             }
                         }
 
@@ -177,7 +240,7 @@ class VoiceListeningService : Service(), RecognitionListener {
                         override fun onError(id: String?) {
                             speaking = false
                             syncState(AssistantState.STANDBY)
-                            scheduleRestart(600)
+                            if (wakeModeEnabled && !micMuted) scheduleRestart(600)
                         }
                     })
                 }
@@ -197,27 +260,30 @@ class VoiceListeningService : Service(), RecognitionListener {
         runCatching { wavFile.delete() }
         speaking = false
         syncState(AssistantState.STANDBY)
-        scheduleRestart(450)
+        if (wakeModeEnabled && !micMuted) scheduleRestart(450)
     }
 
     private fun startRecognition() {
         if (listening || speaking || micMuted || recognizer == null) return
+        val useOffline = preferOfflineRecognition && !offlineFallbackAttempted
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, recognitionLanguage)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, recognitionLanguage)
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOfflineRecognition)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, useOffline)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 4)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
         }
         try {
             listening = true
             recognizer?.startListening(intent)
+            syncState(AssistantState.LISTENING)
         } catch (error: Exception) {
             listening = false
+            haptics.error()
             emit(ACTION_ERROR, error.localizedMessage ?: "Could not start listening.")
-            scheduleRestart(900)
+            if (wakeModeEnabled) scheduleRestart(1000)
         }
     }
 
@@ -228,46 +294,69 @@ class VoiceListeningService : Service(), RecognitionListener {
 
     override fun onResults(results: Bundle?) {
         listening = false
-        val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-        if (!phrase.isNullOrBlank()) {
-            emit(ACTION_HEARD, phrase)
-            val duration = (SystemClock.elapsedRealtime() - utteranceStartedAt).coerceAtLeast(400L)
-            val meanRms = if (rmsSamples == 0) 4f else rmsTotal / rmsSamples
-            val reading = VoiceMoodAnalyzer.classify(
-                phrase,
-                duration,
-                meanRms,
-                peakRms.takeIf { it.isFinite() } ?: meanRms
-            )
-            currentMood = reading.mood
-            emit(ACTION_MOOD, "${reading.mood.name}|${reading.label}|${reading.confidence}")
-            updateSnapshot {
-                it.copy(
-                    mood = reading.mood,
-                    moodCaption = reading.label,
-                    moodConfidence = reading.confidence,
-                    finalTranscript = phrase,
-                    partialTranscript = ""
-                )
+        offlineFallbackAttempted = false
+        val candidates = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+        val phrase = candidates.firstOrNull { !it.isNullOrBlank() }
+        val wasDirect = directCommandOnce
+        directCommandOnce = false
+
+        if (phrase.isNullOrBlank()) {
+            if (wasDirect) {
+                haptics.error()
+                updateSnapshot { it.copy(state = AssistantState.STANDBY, lastAction = "Didn't catch that — tap orb to try again.") }
+                emit(ACTION_ERROR, "Didn't catch that — try again.")
+            } else if (wakeModeEnabled && !speaking && !micMuted) {
+                syncState(AssistantState.STANDBY)
+                scheduleRestart(550)
             }
-            CompanionSessionHolder.companionClient?.syncMood(reading.mood, reading.label, reading.confidence)
-            CompanionSessionHolder.companionClient?.syncFinalTranscript(phrase)
-
-            executePhrase(phrase)
-        }
-        if (!speaking && !micMuted) {
-            syncState(AssistantState.STANDBY)
-            scheduleRestart(550)
-        }
-    }
-
-    private fun executePhrase(phrase: String) {
-        val command = VoiceCommandParser.extractCommand(phrase, nickname)
-        if (command == null) {
-            emit(ACTION_UNMAPPED, "Ignored (say 'Hey $nickname'): $phrase")
             return
         }
-        handleParsedCommand(command)
+
+        emit(ACTION_HEARD, phrase)
+        val duration = (SystemClock.elapsedRealtime() - utteranceStartedAt).coerceAtLeast(400L)
+        val meanRms = if (rmsSamples == 0) 4f else rmsTotal / rmsSamples
+        val reading = VoiceMoodAnalyzer.classify(
+            phrase,
+            duration,
+            meanRms,
+            peakRms.takeIf { it.isFinite() } ?: meanRms
+        )
+        currentMood = reading.mood
+        emit(ACTION_MOOD, "${reading.mood.name}|${reading.label}|${reading.confidence}")
+        updateSnapshot {
+            it.copy(
+                mood = reading.mood,
+                moodCaption = reading.label,
+                moodConfidence = reading.confidence,
+                finalTranscript = phrase,
+                partialTranscript = ""
+            )
+        }
+        CompanionSessionHolder.companionClient?.syncMood(reading.mood, reading.label, reading.confidence)
+        CompanionSessionHolder.companionClient?.syncFinalTranscript(phrase)
+
+        // In Push-to-Talk mode, execute ANY candidate matching a known command directly!
+        val matchedCommand: String? = if (wasDirect) {
+            candidates.firstNotNullOfOrNull { cand ->
+                val stripped = VoiceCommandParser.stripOptionalWakePhrase(cand, nickname)
+                if (VoiceCommandParser.parse(stripped) !is ParsedCommand.Unknown) stripped else null
+            } ?: VoiceCommandParser.stripOptionalWakePhrase(phrase, nickname)
+        } else {
+            candidates.firstNotNullOfOrNull { cand ->
+                VoiceCommandParser.extractCommand(cand, nickname)
+            }
+        }
+
+        if (matchedCommand == null) {
+            val hint = "Heard “$phrase” — say “Hey $nickname” or tap the mic orb."
+            emit(ACTION_UNMAPPED, hint)
+            updateSnapshot { it.copy(state = AssistantState.STANDBY, lastAction = hint) }
+            if (wakeModeEnabled && !speaking && !micMuted) scheduleRestart(650)
+            return
+        }
+
+        haptics.wake()
+        handleParsedCommand(matchedCommand)
     }
 
     private fun handleParsedCommand(command: String) {
@@ -280,10 +369,12 @@ class VoiceListeningService : Service(), RecognitionListener {
         when (parsed) {
             is ParsedCommand.WakeOnly -> {
                 syncState(AssistantState.WAKE)
-                val reply = "Yes? I'm listening. What would you like me to do?"
-                finishWithReply(reply, reply)
+                // After saying just "Hey SeaFlow", listen for their follow-up command immediately!
+                directCommandOnce = true
+                finishWithReply("Yes? Go ahead.", "Listening for command…")
             }
             is ParsedCommand.AssistantReply -> {
+                haptics.success()
                 finishWithReply(parsed.text, parsed.text)
             }
             is ParsedCommand.SelectMic -> {
@@ -291,47 +382,60 @@ class VoiceListeningService : Service(), RecognitionListener {
                 micMuted = parsed.source == MicSource.MUTED
                 companion?.selectMic(parsed.source, micMuted)
                 updateSnapshot { it.copy(activeMic = parsed.source, micMuted = micMuted) }
+                haptics.success()
                 finishWithReply(parsed.reply, parsed.reply)
             }
             is ParsedCommand.KeyAction -> {
                 when {
-                    // Prefer Android TV Remote v2 for hardware keys (Back/DPad/Power/Menu) when available.
-                    atv != null -> {
-                        try {
-                            atv.press(parsed.keyCode)
-                            finishWithReply(parsed.reply, "TV key: ${parsed.label}")
-                        } catch (e: Exception) {
-                            companion?.pressKey(parsed.keyCode)
-                                ?: reportFailure(e.localizedMessage ?: "TV command failed.")
+                    atv != null && atv.isConnected() -> {
+                        atv.press(parsed.keyCode) { ok, err ->
+                            mainHandler.post {
+                                if (ok) {
+                                    haptics.success()
+                                    finishWithReply(parsed.reply, "✓ TV: ${parsed.label}")
+                                } else {
+                                    companion?.pressKey(parsed.keyCode)
+                                        ?.let { finishWithReply(parsed.reply, "Sent ${parsed.label} via TV App") }
+                                        ?: reportFailure(err ?: "TV command failed.")
+                                }
+                            }
                         }
                     }
                     companion != null -> {
                         companion.pressKey(parsed.keyCode)
-                        finishWithReply(parsed.reply, "Sent ${parsed.label} via Companion")
+                        haptics.success()
+                        finishWithReply(parsed.reply, "✓ Sent ${parsed.label} to TV App")
                     }
-                    else -> reportFailure("No television is connected right now.")
+                    else -> reportFailure("No TV connected. Pair SEA FLOW TV or Android TV Remote first.")
                 }
             }
             is ParsedCommand.VolumeCommand -> {
                 when {
                     companion != null -> {
                         companion.volumeAction(parsed.action, parsed.levelPercent)
-                        finishWithReply(parsed.reply, parsed.reply)
+                        haptics.success()
+                        finishWithReply(parsed.reply, "✓ ${parsed.reply}")
                     }
-                    atv != null -> {
+                    atv != null && atv.isConnected() -> {
                         val key = when (parsed.action) {
-                            com.seaflow.shared.protocol.VolumeAction.UP -> VoiceCommandParser.KEY_VOLUME_UP
-                            com.seaflow.shared.protocol.VolumeAction.DOWN -> VoiceCommandParser.KEY_VOLUME_DOWN
-                            com.seaflow.shared.protocol.VolumeAction.MUTE,
-                            com.seaflow.shared.protocol.VolumeAction.UNMUTE -> VoiceCommandParser.KEY_VOLUME_MUTE
-                            com.seaflow.shared.protocol.VolumeAction.SET -> {
-                                reportFailure("Exact volume percentage requires the SEA FLOW TV Companion app.")
+                            VolumeAction.UP -> VoiceCommandParser.KEY_VOLUME_UP
+                            VolumeAction.DOWN -> VoiceCommandParser.KEY_VOLUME_DOWN
+                            VolumeAction.MUTE, VolumeAction.UNMUTE -> VoiceCommandParser.KEY_VOLUME_MUTE
+                            VolumeAction.SET -> {
+                                reportFailure("Exact volume % requires SEA FLOW TV app connected.")
                                 return
                             }
                         }
-                        runCatching { atv.press(key) }
-                            .onSuccess { finishWithReply(parsed.reply, parsed.reply) }
-                            .onFailure { reportFailure(it.localizedMessage ?: "Volume command failed.") }
+                        atv.press(key) { ok, err ->
+                            mainHandler.post {
+                                if (ok) {
+                                    haptics.success()
+                                    finishWithReply(parsed.reply, "✓ ${parsed.reply}")
+                                } else {
+                                    reportFailure(err ?: "Volume command failed.")
+                                }
+                            }
+                        }
                     }
                     else -> reportFailure("Connect to your TV first to change volume.")
                 }
@@ -340,63 +444,96 @@ class VoiceListeningService : Service(), RecognitionListener {
                 when {
                     companion != null -> {
                         companion.mediaAction(parsed.action)
-                        finishWithReply(parsed.reply, parsed.reply)
+                        haptics.success()
+                        finishWithReply(parsed.reply, "✓ ${parsed.reply}")
                     }
-                    atv != null -> {
-                        runCatching { atv.press(VoiceCommandParser.KEY_MEDIA_PLAY_PAUSE) }
-                            .onSuccess { finishWithReply(parsed.reply, "Sent Play/Pause to TV") }
-                            .onFailure { reportFailure(it.localizedMessage ?: "Media control failed.") }
+                    atv != null && atv.isConnected() -> {
+                        atv.press(VoiceCommandParser.KEY_MEDIA_PLAY_PAUSE) { ok, err ->
+                            mainHandler.post {
+                                if (ok) {
+                                    haptics.success()
+                                    finishWithReply(parsed.reply, "✓ Play / Pause sent")
+                                } else {
+                                    reportFailure(err ?: "Media command failed.")
+                                }
+                            }
+                        }
                     }
-                    else -> reportFailure("Connect to your TV first for media playback controls.")
+                    else -> reportFailure("Connect to your TV first for playback controls.")
                 }
             }
             is ParsedCommand.LaunchApp -> {
                 when {
                     companion != null -> {
                         companion.launchApp(parsed.appQuery, parsed.fallbackUrl)
-                        finishWithReply(parsed.reply, "Launching ${parsed.appQuery}")
+                        haptics.success()
+                        finishWithReply(parsed.reply, "✓ Launching ${parsed.appQuery}")
                     }
-                    atv != null && parsed.fallbackUrl != null -> {
-                        runCatching { atv.launchAppLink(parsed.fallbackUrl!!) }
-                            .onSuccess { finishWithReply(parsed.reply, "Opened ${parsed.appQuery}") }
-                            .onFailure { reportFailure(it.localizedMessage ?: "App launch failed.") }
+                    atv != null && atv.isConnected() && parsed.fallbackUrl != null -> {
+                        atv.launchAppLink(parsed.fallbackUrl) { ok, err ->
+                            mainHandler.post {
+                                if (ok) {
+                                    haptics.success()
+                                    finishWithReply(parsed.reply, "✓ Opened ${parsed.appQuery}")
+                                } else {
+                                    reportFailure(err ?: "Could not launch ${parsed.appQuery}.")
+                                }
+                            }
+                        }
                     }
-                    else -> reportFailure("Install and pair SEA FLOW TV to launch any installed app by name.")
+                    else -> reportFailure("Connect SEA FLOW TV app to launch '${parsed.appQuery}'.")
                 }
             }
             is ParsedCommand.LaunchUrl -> {
                 when {
                     companion != null -> {
                         companion.launchUrl(parsed.url)
-                        finishWithReply(parsed.reply, "Opened ${parsed.url}")
+                        haptics.success()
+                        finishWithReply(parsed.reply, "✓ Opening link on TV")
                     }
-                    atv != null -> {
-                        runCatching { atv.launchAppLink(parsed.url) }
-                            .onSuccess { finishWithReply(parsed.reply, "Opened ${parsed.url}") }
-                            .onFailure { reportFailure(it.localizedMessage ?: "Could not open URL.") }
+                    atv != null && atv.isConnected() -> {
+                        atv.launchAppLink(parsed.url) { ok, err ->
+                            mainHandler.post {
+                                if (ok) {
+                                    haptics.success()
+                                    finishWithReply(parsed.reply, "✓ Opened link on TV")
+                                } else {
+                                    reportFailure(err ?: "Could not open URL.")
+                                }
+                            }
+                        }
                     }
                     else -> reportFailure("Connect to your TV first to open links.")
                 }
             }
             is ParsedCommand.TypeText -> {
                 when {
-                    atv != null -> {
-                        runCatching { atv.sendText(parsed.text) }
-                            .onSuccess { finishWithReply(parsed.reply, "Typed text on TV") }
-                            .onFailure { reportFailure(it.localizedMessage ?: "Text entry failed.") }
+                    atv != null && atv.isConnected() -> {
+                        atv.sendText(parsed.text) { ok, err ->
+                            mainHandler.post {
+                                if (ok) {
+                                    haptics.success()
+                                    finishWithReply(parsed.reply, "✓ Typed text on TV")
+                                } else {
+                                    reportFailure(err ?: "Text entry failed.")
+                                }
+                            }
+                        }
                     }
                     companion != null -> {
                         companion.sendText(parsed.text)
-                        finishWithReply(parsed.reply, "Sent text via Companion")
+                        haptics.success()
+                        finishWithReply(parsed.reply, "✓ Sent text to TV")
                     }
-                    else -> reportFailure("Connect to your TV first to send text.")
+                    else -> reportFailure("Connect to your TV first to type text.")
                 }
             }
             is ParsedCommand.Unknown -> {
+                haptics.error()
                 emit(ACTION_UNMAPPED, parsed.rawCommand)
                 finishWithReply(
-                    "Sorry, I didn't understand '${parsed.rawCommand}'. Say help to hear what I can do.",
-                    "Unmapped command"
+                    "I heard '${parsed.rawCommand}', but I'm not sure what action to take. Try 'open YouTube' or 'volume up'.",
+                    "Unknown: ${parsed.rawCommand}"
                 )
             }
         }
@@ -410,8 +547,9 @@ class VoiceListeningService : Service(), RecognitionListener {
     }
 
     private fun reportFailure(message: String) {
+        haptics.error()
         emit(ACTION_ERROR, message)
-        updateSnapshot { it.copy(state = AssistantState.ERROR, assistantText = message, lastAction = message) }
+        updateSnapshot { it.copy(state = AssistantState.ERROR, assistantText = message, lastAction = "✗ $message") }
         CompanionSessionHolder.companionClient?.syncAssistantState(AssistantState.ERROR)
         CompanionSessionHolder.companionClient?.syncAssistantText(message)
         speak(message)
@@ -422,6 +560,7 @@ class VoiceListeningService : Service(), RecognitionListener {
         if (engine == null || !ttsReady) {
             speaking = false
             syncState(AssistantState.STANDBY)
+            if (wakeModeEnabled && !micMuted) scheduleRestart(600)
             return
         }
         pauseRecognition()
@@ -430,10 +569,8 @@ class VoiceListeningService : Service(), RecognitionListener {
         SeaflowVoiceProfile.applyTo(engine, currentMood)
         val ts = System.nanoTime()
 
-        // Always speak on phone immediately for crisp feedback.
         engine.speak(message, TextToSpeech.QUEUE_FLUSH, null, "seaflow-phone-$ts")
 
-        // When TV Companion is linked, also synthesize WAV to stream the EXACT same voice to TV.
         if (CompanionSessionHolder.companionClient?.isConnected() == true) {
             val wavId = "seaflow-wav-$ts"
             val outFile = File(cacheDir, "$wavId.wav")
@@ -461,21 +598,46 @@ class VoiceListeningService : Service(), RecognitionListener {
 
     override fun onError(error: Int) {
         listening = false
+        val wasDirect = directCommandOnce
+        if (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED || error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) {
+            if (!offlineFallbackAttempted && preferOfflineRecognition) {
+                offlineFallbackAttempted = true
+                scheduleRestart(250)
+                return
+            }
+        }
+        if (wasDirect) {
+            directCommandOnce = false
+            val friendly = when (error) {
+                SpeechRecognizer.ERROR_NO_MATCH -> "No speech recognized — tap orb and speak clearly."
+                SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Timed out waiting for voice."
+                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Network error during speech recognition."
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is required."
+                SpeechRecognizer.ERROR_AUDIO -> "Microphone busy — try again."
+                else -> "Speech error ($error) — try again."
+            }
+            emit(ACTION_ERROR, friendly)
+            updateSnapshot { it.copy(state = AssistantState.STANDBY, lastAction = friendly) }
+            haptics.error()
+            return
+        }
         if (error != SpeechRecognizer.ERROR_CLIENT &&
             error != SpeechRecognizer.ERROR_RECOGNIZER_BUSY &&
             error != SpeechRecognizer.ERROR_NO_MATCH &&
             error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT
         ) {
-            emit(ACTION_ERROR, "Listening paused (speech error $error); retrying.")
+            emit(ACTION_ERROR, "Listening paused (error $error); retrying.")
         }
-        if (!speaking && !micMuted) {
+        if (!speaking && !micMuted && wakeModeEnabled) {
             syncState(AssistantState.STANDBY)
-            scheduleRestart(700)
+            scheduleRestart(800)
+        } else {
+            syncState(AssistantState.STANDBY)
         }
     }
 
     private fun scheduleRestart(delayMs: Long) {
-        if (restarting || speaking || micMuted) return
+        if (restarting || speaking || micMuted || (!wakeModeEnabled && !directCommandOnce)) return
         restarting = true
         mainHandler.postDelayed({
             restarting = false
@@ -483,7 +645,9 @@ class VoiceListeningService : Service(), RecognitionListener {
                 runCatching { recognizer?.cancel() }
                 listening = false
             }
-            if (recognizer != null && !speaking && !micMuted) startRecognition()
+            if (recognizer != null && !speaking && !micMuted && (wakeModeEnabled || directCommandOnce)) {
+                startRecognition()
+            }
         }, delayMs)
     }
 
@@ -501,6 +665,10 @@ class VoiceListeningService : Service(), RecognitionListener {
                 )
             )
         }
+    }
+
+    private fun updateNotification(text: String) {
+        getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, buildNotification(text))
     }
 
     private fun buildNotification(text: String): Notification {
@@ -522,7 +690,7 @@ class VoiceListeningService : Service(), RecognitionListener {
             Notification.Builder(this)
         }
         return builder
-            .setContentTitle("SEA FLOW Assistant Active")
+            .setContentTitle("SEA FLOW Assistant")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(openApp)
@@ -565,7 +733,7 @@ class VoiceListeningService : Service(), RecognitionListener {
         peakRms = maxOf(peakRms, rmsdB)
         val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
         val now = SystemClock.elapsedRealtime()
-        if (now - lastLevelEmitMs >= 100L) {
+        if (now - lastLevelEmitMs >= 80L) {
             lastLevelEmitMs = now
             _snapshot.update { it.copy(audioLevel = normalized) }
             CompanionSessionHolder.companionClient?.syncAudioLevel(normalized)
@@ -577,6 +745,7 @@ class VoiceListeningService : Service(), RecognitionListener {
 
     override fun onDestroy() {
         _running.value = false
+        _wakeMode.value = false
         listening = false
         mainHandler.removeCallbacksAndMessages(null)
         runCatching { recognizer?.cancel(); recognizer?.destroy() }
@@ -602,6 +771,9 @@ class VoiceListeningService : Service(), RecognitionListener {
         const val ACTION_UNMAPPED = "com.seaflow.remote.VOICE_UNMAPPED"
         const val ACTION_MOOD = "com.seaflow.remote.VOICE_MOOD"
 
+        const val ACTION_PUSH_TO_TALK = "com.seaflow.remote.ACTION_PUSH_TO_TALK"
+        const val ACTION_START_WAKE_MODE = "com.seaflow.remote.ACTION_START_WAKE_MODE"
+        const val ACTION_STOP_WAKE_MODE = "com.seaflow.remote.ACTION_STOP_WAKE_MODE"
         const val ACTION_STOP = "com.seaflow.remote.ACTION_STOP_VOICE"
         const val ACTION_SET_MUTE = "com.seaflow.remote.ACTION_SET_MUTE"
         const val ACTION_SELECT_MIC = "com.seaflow.remote.ACTION_SELECT_MIC"
@@ -621,6 +793,9 @@ class VoiceListeningService : Service(), RecognitionListener {
 
         private val _running = MutableStateFlow(false)
         val running: StateFlow<Boolean> = _running.asStateFlow()
+
+        private val _wakeMode = MutableStateFlow(false)
+        val wakeMode: StateFlow<Boolean> = _wakeMode.asStateFlow()
 
         private val _snapshot = MutableStateFlow(AssistantSyncSnapshot())
         val snapshot: StateFlow<AssistantSyncSnapshot> = _snapshot.asStateFlow()

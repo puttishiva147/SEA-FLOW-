@@ -5,17 +5,81 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.math.BigInteger
+import java.net.Socket
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.Principal
+import java.security.PrivateKey
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.Calendar
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.KeyManager
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLEngine
+import javax.net.ssl.X509ExtendedKeyManager
 import javax.net.ssl.X509TrustManager
 import javax.security.auth.x500.X500Principal
+
+/**
+ * Forces JSSE/TLS to always present the exact requested AndroidKeyStore alias.
+ * Fixes the critical bug where multiple RSA identities in AndroidKeyStore
+ * (Android TV Remote v2 client vs SEA FLOW Companion identity) caused the
+ * wrong certificate to be selected during mutual-TLS handshakes.
+ */
+class SingleAliasX509KeyManager(
+    private val delegate: X509ExtendedKeyManager,
+    private val forcedAlias: String
+) : X509ExtendedKeyManager() {
+    override fun getClientAliases(keyType: String?, issuers: Array<out Principal>?): Array<String> =
+        arrayOf(forcedAlias)
+
+    override fun chooseClientAlias(
+        keyType: Array<out String>?,
+        issuers: Array<out Principal>?,
+        socket: Socket?
+    ): String = forcedAlias
+
+    override fun chooseEngineClientAlias(
+        keyType: Array<out String>?,
+        issuers: Array<out Principal>?,
+        engine: SSLEngine?
+    ): String = forcedAlias
+
+    override fun getServerAliases(keyType: String?, issuers: Array<out Principal>?): Array<String> =
+        arrayOf(forcedAlias)
+
+    override fun chooseServerAlias(
+        keyType: String?,
+        issuers: Array<out Principal>?,
+        socket: Socket?
+    ): String = forcedAlias
+
+    override fun chooseEngineServerAlias(
+        keyType: String?,
+        issuers: Array<out Principal>?,
+        engine: SSLEngine?
+    ): String = forcedAlias
+
+    override fun getCertificateChain(alias: String?): Array<X509Certificate>? =
+        delegate.getCertificateChain(forcedAlias)
+
+    override fun getPrivateKey(alias: String?): PrivateKey? =
+        delegate.getPrivateKey(forcedAlias)
+
+    companion object {
+        fun wrapForAlias(keyStore: KeyStore, alias: String): Array<KeyManager> {
+            val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
+                init(keyStore, null)
+            }
+            return kmf.keyManagers.map { km ->
+                if (km is X509ExtendedKeyManager) SingleAliasX509KeyManager(km, alias) else km
+            }.toTypedArray()
+        }
+    }
+}
 
 /**
  * Persistent device identity backed by AndroidKeyStore (RSA-2048).
@@ -55,9 +119,8 @@ class CompanionIdentity(
     val fingerprintSha256: String
         get() = CompanionPairingProtocol.certificateFingerprint(certificate)
 
-    fun createKeyManagers() = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
-        init(store, null)
-    }.keyManagers
+    fun createKeyManagers(): Array<KeyManager> =
+        SingleAliasX509KeyManager.wrapForAlias(store, alias)
 
     /**
      * SSLContext for initial pairing handshake. Captures the peer certificate so
@@ -139,6 +202,8 @@ class CompanionIdentity(
             .setCertificateNotBefore(start.time)
             .setCertificateNotAfter(end.time)
             .setDigests(
+                KeyProperties.DIGEST_NONE,
+                KeyProperties.DIGEST_SHA1,
                 KeyProperties.DIGEST_SHA256,
                 KeyProperties.DIGEST_SHA384,
                 KeyProperties.DIGEST_SHA512
