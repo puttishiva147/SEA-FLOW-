@@ -463,14 +463,15 @@ class VoiceListeningService : Service(), RecognitionListener {
                 }
             }
             is ParsedCommand.LaunchApp -> {
+                val fallbackUrl = parsed.fallbackUrl
                 when {
                     companion != null -> {
-                        companion.launchApp(parsed.appQuery, parsed.fallbackUrl)
+                        companion.launchApp(parsed.appQuery, fallbackUrl)
                         haptics.success()
                         finishWithReply(parsed.reply, "✓ Launching ${parsed.appQuery}")
                     }
-                    atv != null && atv.isConnected() && parsed.fallbackUrl != null -> {
-                        atv.launchAppLink(parsed.fallbackUrl) { ok, err ->
+                    atv != null && atv.isConnected() && fallbackUrl != null -> {
+                        atv.launchAppLink(fallbackUrl) { ok, err ->
                             mainHandler.post {
                                 if (ok) {
                                     haptics.success()
